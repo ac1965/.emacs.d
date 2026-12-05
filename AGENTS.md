@@ -155,13 +155,7 @@ Emacs 設定に手を入れる前に、`README.org` 内の該当する
 ├── lisp/
 │   ├── modules.el
 │   ├── core/       (tangle ターゲット 12)
-│   ├── ui/         (16)
-│   ├── auth/       (3)
-│   ├── completion/ (9)
-│   ├── orgx/       (14; 標準 10 + 任意 4)
-│   ├── vcs/        (4)
-│   ├── dev/        (18)
-│   └── utils/      (8)
+│   └── features/   (72; ui 16 / auth 3 / completion 9 / orgx 14 / vcs 4 / dev 18 / utils 8。ファイル名の接頭辞が層を表す)
 ├── personal/       (7) — ユーザー/デバイス別オーバーレイ。lisp/modules.el より前にロード
 ├── user-lisp/      (1) — 個人用ライブラリ（personal-messages）。Emacs 31 の user-lisp。起動時に Emacs がバイトコンパイルと autoload の収集を行う。org/personal.org から tangle
 ├── scripts/        (20) — org/tools.org から tangle されたヘルパー (lint, reload, export, demo 撮影, bytecomp, ビルド情報, check_modules, stats, orphans, smoketest)
