@@ -168,7 +168,7 @@ Lisp からは =emacs-major-version= と =emacs-minor-version= で読めます�
 
 [[file:svg/emacs_config_layer_architecture.svg]]
 
-設定全体は 10 層に分かれています。各層はそれぞれ固有の責務を持ち、ロード順と依存の向きは一方向に決まっています。
+設定全体は 10 層に分かれています。各層はそれぞれ固有の責務を持ち、依存の向きは一方向に決まっています。ロード順も、personal を除いて同じ向きです。
 tangle 先のディレクトリは 2 つ（ =lisp/core/= と =lisp/features/= ）で、 =ui= から =utils= までの 7 層は、
  =features/= の中でファイル名の接頭辞（ =ui-= 、 =dev-= など）によって区別します。
 
@@ -194,7 +194,7 @@ Emacs の設定が壊れるときの典型は、「A を直したら、まった
 下の層を頼ってかまいませんが、下の層は上の層のことを知りません。これだけで、ある層に手を入れたときの
 影響範囲は「その層と、それより上」に収まります。
 
-ロード順は、上の一覧を下（layer 1）から上（layer 10）へたどった順です。これがそのまま依存の向きになります。
+ロード順は、personal を除いて、上の一覧を下（layer 1）から上（layer 9）へたどった順です。これがそのまま依存の向きになります。personal だけは、下の説明のとおり例外です。
 
 実際の =require= を数えると、層をまたぐ依存は =core= を土台にした下向きの数本だけで、 =ui= から =utils= の 7 層は
 互いに =require= していません。そのため、機械的に守らせるのは次の点です（ =make check-modules= ）。 =features/= の
@@ -1538,7 +1538,7 @@ Overview 節の [[file:svg/tangle-flow.svg]] は、もともと Mermaid Live Edi
 
       o1["Makefile · LICENSE · ChangeLog<br/>svg/*.dot · svg/*.mmd"]
       o2["early-init.el · init.el<br/>lisp/modules.el"]
-      o3["lisp/&lt;layer&gt;/&lt;module&gt;.el<br/>(84 files)"]
+      o3["lisp/core/*.el · lisp/features/*.el<br/>(84 files)"]
       o4["personal/*.el<br/>(7 files)"]
       o4b["user-lisp/*.el<br/>(1 files)"]
       o5["scripts/*<br/>(20 files)"]
@@ -1598,29 +1598,29 @@ Graphviz の自動配置に置き換わるぶん、見た目は完全には一�
     edge [color="#73726C"];
 
     ei [label="early-init.el\nGC deferral / dirs / package.el off / macOS toolchain / early UI" fillcolor="#E1F5EE" color="#0F6E56" fontcolor="#085041"];
-    ii [label="init.el\nstraight.el / leaf / org / exec-path-from-shell / gcmh / personal overlay" fillcolor="#E1F5EE" color="#0F6E56" fontcolor="#085041"];
+    ii [label="init.el\nstraight.el / leaf / no-littering / exec-path-from-shell / gcmh / personal overlay" fillcolor="#E1F5EE" color="#0F6E56" fontcolor="#085041"];
     mo [label="modules.el — orchestration only\nordered require / skip+extra hooks / per-module timing / error isolation" fillcolor="#EEEDFE" color="#534AB7" fontcolor="#3C3489"];
 
     subgraph cluster_layers {
       label="Layers";
       style=invis;
-      {rank=same; core; ui; completion; orgx; dev; vcs; utils;}
+      {rank=same; core; ui; auth; completion; orgx; vcs; dev; utils;}
       core       [label="core\nruntime"     fillcolor="#E6F1FB" color="#185FA5" fontcolor="#0C447C"];
       ui         [label="ui\nvisual"        fillcolor="#E6F1FB" color="#185FA5" fontcolor="#0C447C"];
+      auth       [label="auth\nauth-source" fillcolor="#E6F1FB" color="#185FA5" fontcolor="#0C447C"];
       completion [label="completion\nvertico etc" fillcolor="#E6F1FB" color="#185FA5" fontcolor="#0C447C"];
       orgx       [label="orgx\norg ext"     fillcolor="#E6F1FB" color="#185FA5" fontcolor="#0C447C"];
       dev        [label="dev\ntooling"      fillcolor="#E6F1FB" color="#185FA5" fontcolor="#0C447C"];
       vcs        [label="vcs\nmagit"        fillcolor="#E6F1FB" color="#185FA5" fontcolor="#0C447C"];
       utils      [label="utils\nhelpers"    fillcolor="#E6F1FB" color="#185FA5" fontcolor="#0C447C"];
-      core -> ui -> completion -> orgx -> dev -> vcs -> utils [style=invis];
+      core -> ui -> auth -> completion -> orgx -> vcs -> dev -> utils [style=invis];
     }
 
-    personal [label="personal/ — optional overlay, loaded last\nuser.el / <login>.el / must not mutate earlier layers" fillcolor="#F1EFE8" color="#5F5E5A" fontcolor="#444441"];
+    personal [label="personal/ — optional overlay, loaded before modules.el (init.el step 9)\nuser.el / <login>.el set my:modules-extra and variables / must not mutate lower layers" fillcolor="#F1EFE8" color="#5F5E5A" fontcolor="#444441"];
     note [label="Dependency rule: upper layers may use lower;\nlower must never use upper" shape=note fillcolor="#FAEEDA" color="#854F0B" fontcolor="#633806"];
     tenets [label="Key tenets: deterministic / explicit deps / layer ownership /\ndelete-safe modules / public-API only / setopt for defcustom" shape=note fillcolor="#F1EFE8" color="#5F5E5A" fontcolor="#444441"];
 
-    ei -> ii -> mo -> core;
-    utils -> personal;
+    ei -> ii -> personal -> mo -> core;
     personal -> note [style=dashed arrowhead=none];
     note -> tenets [style=dashed arrowhead=none];
   }
@@ -2000,6 +2000,13 @@ digraph personal_override_contract {
 #+begin_src text :tangle ChangeLog :comments no
 2026-12-05  YAMASHITA Takao  <tjy1965@gmail.com>
 
+	* README.org (Architecture): 「ロード順と依存の向きは一方向」の説明に、personal が例外であること
+	（init.el のステップ 9 で modules.el より前に読み込まれる）を明記した。
+	* README.org (Appendix: emacs_config_layer_architecture.dot): Architecture の図を、実際のロードに合わせた。
+	auth 層を足し、vcs と dev の順を my:modules に合わせ、init.el の説明から org を外し、personal を
+	modules.el より前（init.el のステップ 9）に置いた。
+	* README.org (Appendix: tangle-flow.mmd): Overview の図の tangle 先を、lisp/<layer>/<module>.el から
+	lisp/core/*.el と lisp/features/*.el に直した。
 	* org/personal.org (マウスとスクロール): 説明の「スクロールは 1 行単位」を、実際の設定に合わせた。
 	ホイール 1 目盛りは 3 行（Shift で 1 行）、キー操作のスクロールが 1 行単位。
 	* README.org (Directory Layout): 構成図の lisp/ を core/ と features/ の 2 つに直した。org/auth.org: 削除済みの
