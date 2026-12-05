@@ -168,8 +168,9 @@ Lisp からは =emacs-major-version= と =emacs-minor-version= で読めます�
 
 [[file:svg/emacs_config_layer_architecture.svg]]
 
-設定全体は 10 層に分かれています。各層はそれぞれ固有の責務を持ち、依存関係は必ず一方向にしか
-流れません。
+設定全体は 10 層に分かれています。各層はそれぞれ固有の責務を持ち、ロード順と依存の向きは一方向に決まっています。
+tangle 先のディレクトリは 2 つ（ =lisp/core/= と =lisp/features/= ）で、 =ui= から =utils= までの 7 層は、
+ =features/= の中でファイル名の接頭辞（ =ui-= 、 =dev-= など）によって区別します。
 
 #+begin_example
 layer 10: personal      (ユーザー固有。下位層を変更してはならない)
@@ -195,6 +196,11 @@ Emacs の設定が壊れるときの典型は、「A を直したら、まった
 
 ロード順は、上の一覧を下（layer 1）から上（layer 10）へたどった順です。これがそのまま依存の向きになります。
 
+実際の =require= を数えると、層をまたぐ依存は =core= を土台にした下向きの数本だけで、 =ui= から =utils= の 7 層は
+互いに =require= していません。そのため、機械的に守らせるのは次の点です（ =make check-modules= ）。 =features/= の
+中の層の順序（ui → auth → completion → orgx → vcs → dev → utils）は、ディレクトリではなく、
+ =lisp/modules.el= の =my:modules= の並びで決まります。
+
 ただし personal だけは例外です。依存の向きでは最上位ですが、 =personal/user.el= と
 =personal/<ユーザー名>.el= は、先に =my:modules-extra= や各種変数を決めておく必要があります。
 そのため =init.el= のステップ 9 で、 =lisp/modules.el= （ステップ 10）より前に読み込まれます。
@@ -205,7 +211,8 @@ Emacs の設定が壊れるときの典型は、「A を直したら、まった
 *守るべき不変条件*
 
 - 上位層は下位層に依存してよい
-- 下位層は上位層に依存してはならない
+- 下位層は上位層に依存してはならない（ =core= は =features= を =require= せず、 =features= のモジュールは
+  =my:modules= の並びで後ろにあるモジュールを =require= しない）
 - 依存関係の自動探索は行わない
 - すべての副作用は明示的である
 - LSP バックエンド（eglot / lsp-mode）は =core-switches= で選択する
@@ -616,7 +623,7 @@ autoload との違いは、遅延しない点にあります。ローダは =(ap
 
 Org Babel が Emacs Lisp ブロックを展開し、モジュールファイルとして書き出します。
 
-- 各モジュールは =lisp/<layer>/<module>.el= に tangle されます（正本は =org/<layer>.org= ）
+- 各モジュールは =lisp/core/<module>.el= または =lisp/features/<module>.el= に tangle されます（正本は =org/<layer>.org= ）
 - =README.org= と =org/*.org= は、すべて tangle します（ =make tangle= がまとめて行います）
 - ディレクトリは自動で作られます（ =:mkdirp yes= ）
 
@@ -889,7 +896,6 @@ git diff README.org   # 差分を確認してコミットする
 #+begin_src makefile :tangle Makefile :mkdirp no :padline no
   # Makefile — モジュール式 Emacs 設定のためのワンパス・ビルダー
   # - 既定 / `make all` : onepass-init（tangle -> 差分バイトコンパイル）
-  # - `make onepass-q`  : -Q（最小環境）で tangle -> 全バイトコンパイル
   # - パスはリポジトリルートから絶対化する（"lisp/personal" の混同を防ぐため）
 
   SHELL := /bin/sh
@@ -941,22 +947,14 @@ git diff README.org   # 差分を確認してコミットする
   EVAL_STRICT := $(if $(filter 1,$(STRICT_BYTE_WARN)),--eval "(setq byte-compile-error-on-warn t)",)
   EVAL_NATIVE := $(if $(filter 1,$(NATIVE_COMPILE)),--eval "(setq comp-deferred-compilation t)",)
 
-  # org-babel-tangle は既定で各ソースブロックの「共通の先頭空白」を列（column）単位で
-  # 計算して取り除く。この計算はタブをいったんスペースへ展開してから行うため、この
-  # ブロックの recipe 行（先頭がタブ 1 文字）はタブが tab-width 分のスペース列へ展開
-  # されたうえで共通分だけが差し引かれ、結果として recipe 行の先頭がタブではなく
-  # 半端なスペース列に化けてしまう（Make が "missing separator" で落ちる原因）。
-  # org-src-preserve-indentation を非 nil にして、この先頭空白の除去処理自体を
-  # 無効化し、ソースに書かれたタブをタブのまま出力させる。
-  #
-  # 注意: .RECIPEPREFIX（GNU Make 3.82+ の機能）で recipe 先頭マーカーをタブ以外の
-  # 文字に変える案も検討したが、macOS 標準の /usr/bin/make は GPLv3 回避のため
-  # 3.81 に固定されており .RECIPEPREFIX を認識しない。タブそのものを使う今の方式は
-  # Make のバージョンに依存しない。
+  # Makefile の recipe 行はタブで始める必要がある。org-babel-tangle はブロックの共通の先頭空白を
+  # 取り除くので、タブがスペースに化けて "missing separator" になる。
+  # org-src-preserve-indentation で、その除去を止める。
+  # （.RECIPEPREFIX は macOS 標準の make 3.81 が認識しないので使わない。）
   EVAL_PRESERVE_INDENT := --eval "(setq org-src-preserve-indentation t)"
 
   # ---- 既定ターゲット（引数なし）--------------------------------------------------
-  .PHONY: all onepass-init onepass-q clean distclean distclean-deps show-files echo-paths tangle reload check-cookies check-tangle check-emphasis figures clean-figures dot-tangle dot-svg mmd-tangle mmd-svg diagrams clean-diagrams help
+  .PHONY: all onepass-init clean distclean distclean-deps tangle reload check-cookies check-tangle check-emphasis figures clean-figures dot-tangle dot-svg mmd-tangle mmd-svg diagrams clean-diagrams help
   all: onepass-init
 
   # ---- ワンパス（early+init 環境）: tangle -> 差分コンパイル -----------------------
@@ -976,46 +974,8 @@ git diff README.org   # 差分を確認してコミットする
   	              (dolist (d dirs) (ignore-errors (native-compile-async d 'recursively)))))" \
   	  --eval "(message \"[onepass-init] done\")"
 
-  # ---- onepass-q 専用: -Q 実行時の leaf の任意注入 --------------------------------
-  # -Q（init.el を読まない最小環境）は straight 経由でインストールした leaf /
-  # leaf-keywords を自動では load-path に乗せない。onepass-q はこれを手動で
-  # 注入するため、ここで STRAIGHT_BASE_DIR / LEAF_DIR / LEAFKW_DIR / EVAL_LEAF
-  # を解決する。
-  #
-  # スコープの注記: この一連の変数を参照するのは onepass-q・echo-paths・
-  # distclean-deps だけである。reload（= clean tangle check-cookies）・
-  # tangle 単体・clean はいずれも参照しない。STRAIGHT_BASE_DIR /
-  # MY_D_CACHE_DIR は再帰展開変数（?=）なので、$(shell ...) はどこかの
-  # ターゲットが実際にこの変数を参照したときにのみ評価される — 参照されなければ、
-  # straight や leaf が未インストールの環境で `make reload` 等を実行しても
-  # この行が原因で失敗することはない。
-  #
-  # 注意（$XDG_CACHE_HOME）: early-init.el の my:d:cache は
-  # `$XDG_CACHE_HOME/emacs/`（未設定時は `$HOME/.cache/emacs/`）に解決され、
-  # straight-base-dir にはこの my:d:cache がそのまま渡る（straight.el 自身が
-  # その配下に `straight/` を作る）。以前はここで straight-base-dir の値を
-  # そのまま「straight ディレクトリそのもの」として使っており、`straight/`
-  # の一段が欠落していた（LEAF_DIR / LEAFKW_DIR が実際には存在しないパスを
-  # 指し、onepass-q の leaf 注入が静かに失敗する不具合があった）。また未束縛時
-  # フォールバックも $XDG_CACHE_HOME を無視して $HOME/.emacs.d/straight に
-  # 固定されていた。両方とも my:d:cache の定義（early-init.el 3) 基本ディレクトリ
-  # 参照）に合わせて修正済み。
-  STRAIGHT_BASE_DIR ?= $(shell \
-    if [ -f "$(EARLY)" ]; then \
-      $(EMACS_Q) -l "$(EARLY)" \
-        --eval "(princ (expand-file-name \"straight\" \
-                         (if (boundp 'straight-base-dir) straight-base-dir user-emacs-directory)))"; \
-    else \
-      printf "%s" "$${XDG_CACHE_HOME:-$$HOME/.cache}/emacs/straight"; \
-    fi)
-  LEAF_DIR   := $(STRAIGHT_BASE_DIR)/repos/leaf.el
-  LEAFKW_DIR := $(STRAIGHT_BASE_DIR)/repos/leaf-keywords.el
-
-  # MY_D_CACHE_DIR : early-init.el の my:d:cache（straight-base-dir の親であり、
-  # eln-cache や一部パッケージ（dirvish 等）のキャッシュも同居する、この設定専用の
-  # XDG キャッシュルート）。distclean-deps が実キャッシュ全体を一括削除するために
-  # 使う。STRAIGHT_BASE_DIR から逆算せず、my:d:cache を直接問い合わせる（両者の
-  # 親子関係という前提に依存しないため）。
+  # MY_D_CACHE_DIR : early-init.el の my:d:cache（この設定専用の XDG キャッシュのルート）。
+  # distclean-deps が一括削除するために使う。
   MY_D_CACHE_DIR ?= $(shell \
     if [ -f "$(EARLY)" ]; then \
       $(EMACS_Q) -l "$(EARLY)" \
@@ -1027,49 +987,6 @@ git diff README.org   # 差分を確認してコミットする
       printf "%s" "$${XDG_CACHE_HOME:-$$HOME/.cache}/emacs"; \
     fi)
 
-  EVAL_LEAF := \
-    --eval "(let* ((ldir \"$(LEAF_DIR)\") (kwdir \"$(LEAFKW_DIR)\")) \
-              (when (file-directory-p ldir)  (add-to-list 'load-path ldir)) \
-              (when (file-directory-p kwdir) (add-to-list 'load-path kwdir)) \
-              (ignore-errors (require 'leaf)) \
-              (ignore-errors (require 'leaf-keywords)) \
-              (when (featurep 'leaf-keywords) (leaf-keywords-init)))"
-
-  # ---- ワンパス（-Q 最小環境）: tangle -> 全コンパイル -----------------------------
-  onepass-q: $(ORG)
-	@echo "[onepass-q] -Q tangle -> full byte-compile (init not loaded)"
-	@$(EMACS_Q) \
-  	  $(EVAL_LEAF) $(EVAL_STRICT) $(EVAL_NATIVE) \
-  	  --eval "(setq org-confirm-babel-evaluate nil)" \
-  	  --eval "(require 'org)" \
-  	  --eval "(org-babel-tangle-file \"$(ORG)\")" \
-  	  $(foreach f,$(EXTRA_ORGS),--eval "(org-babel-tangle-file \"$(f)\")") \
-  	  --eval "(let ((org-src-preserve-indentation t)) (org-babel-tangle-file \"$(ORG)\" nil \"makefile\"))" \
-  	  --eval "(let* ((dirs (delq nil (list (and (file-directory-p \"$(LISPDIR)\") \"$(LISPDIR)\") \
-  	                                        (and (file-directory-p \"$(PERSONALDIR)\") \"$(PERSONALDIR)\"))))) \
-  	            (dolist (d dirs) (byte-recompile-directory d t)) \
-  	            (when (and (featurep 'comp) (bound-and-true-p comp-deferred-compilation)) \
-  	              (dolist (d dirs) (ignore-errors (native-compile-async d 'recursively)))))" \
-  	  --eval "(message \"[onepass-q] done\")"
-
-  # ---- ユーティリティ -------------------------------------------------------------
-  show-files:
-	@echo "[list] $(LISPDIR)";    { [ -d "$(LISPDIR)" ] && find "$(LISPDIR)" -type f -name '*.el' | sort; } || true
-	@echo "[list] $(PERSONALDIR)"; { [ -d "$(PERSONALDIR)" ] && find "$(PERSONALDIR)" -type f -name '*.el' | sort; } || true
-	@echo "[list] $(USERLISPDIR)"; { [ -d "$(USERLISPDIR)" ] && find "$(USERLISPDIR)" -type f -name '*.el' | sort; } || true
-
-  echo-paths:
-	@echo "ROOT=$(ROOT)"; \
-  	echo "EARLY=$(EARLY)"; \
-  	echo "INIT=$(INIT)"; \
-  	echo "LISPDIR=$(LISPDIR)"; \
-  	echo "PERSONALDIR=$(PERSONALDIR)"; \
-  	echo "SVGDIR=$(SVGDIR)"; \
-  	echo "STRAIGHT_BASE_DIR=$(STRAIGHT_BASE_DIR)"; \
-  	echo "LEAF_DIR=$(LEAF_DIR)"; \
-  	echo "LEAFKW_DIR=$(LEAFKW_DIR)"; \
-  	echo "MY_D_CACHE_DIR=$(MY_D_CACHE_DIR)"
-
   clean:
 	@echo "[clean] remove *.elc under $(LISPDIR), $(PERSONALDIR) and $(USERLISPDIR)"
 	@{ [ -d "$(LISPDIR)" ] && find "$(LISPDIR)" -type f -name '*.elc' -delete; } 2>/dev/null || true
@@ -1077,18 +994,11 @@ git diff README.org   # 差分を確認してコミットする
 	@{ [ -d "$(USERLISPDIR)" ] && find "$(USERLISPDIR)" -type f -name '*.elc' -delete; } 2>/dev/null || true
 	@rm -f "$(USERLISPDIR)/.user-lisp-autoloads.el"
 
-  # distclean は README.org からの tangle 生成物一式を削除し、fresh clone 相当に戻す。
-  # 対象は早期に消えても実害のない「ソースから常に再生成できるもの」だけ（early-init.el
-  # / init.el / lisp/ / personal/ / scripts/ / LICENSE / Makefile 自身、および svg/ 配下の
-  # *.dot / *.mmd / *.pdf 中間生成物）。svg/*.svg は git 管理下の成果物なので対象外。
-  # ChangeLog も README.org の Changelog 節から tangle される生成物（GNU 形式）で、
-  # 常に再生成できるため distclean の対象。
-  # straight/ の package clone や eln-cache 等の依存物・実行時キャッシュは distclean には
-  # 含めない（再取得・再コンパイルに数分〜かかり、distclean を打つたびに発生させたくない
-  # ため）。それらを消したい場合は distclean-deps を使う。
-  #
-  # 注意: Makefile 自身も削除されるため、実行後は make が一切使えなくなる。再び使うには
-  # Tangle 節の「初回ブートストラップ」コマンド（emacs -Q --batch tangle）が必要。
+  # distclean: tangle の生成物一式（early-init.el / init.el / lisp/ / personal/ / user-lisp/ /
+  # scripts/ / LICENSE / ChangeLog / Makefile 自身、svg/ の *.dot *.mmd *.pdf）を削除する。
+  # svg/*.svg は git 管理の成果物なので残す。パッケージの clone や eln-cache は消さない
+  # （distclean-deps を使う）。Makefile 自身も消えるので、再び使うには README の Tangle 節の
+  # 初回ブートストラップ（emacs -Q --batch の tangle）が要る。
   distclean: clean
 	@echo "[distclean] remove stray *.eln"
 	@find "$(ROOT)" -type f -name '*.eln' -delete
@@ -1101,31 +1011,16 @@ git diff README.org   # 差分を確認してコミットする
 	@echo "[distclean] remove Makefile (re-bootstrap: see README.org Tangle section)"
 	@rm -f "$(ROOT)/Makefile"
 
-  # distclean-deps は distclean よりさらに踏み込んだ、破壊的な操作。straight/ のパッケージ
-  # clone・ネイティブコンパイルキャッシュ・no-littering の実行時状態を削除する。再取得や
-  # 再コンパイルに数分〜十数分かかりうるため distclean には含めず、独立したターゲットに
-  # している。
-  #
-  # 実キャッシュ（straight/ の package clone・eln-cache）は $XDG_CACHE_HOME/emacs/
-  # （未設定時は $HOME/.cache/emacs/）配下にあり、$(ROOT) の外なので $(MY_D_CACHE_DIR)
-  # を使って削除する（$(ROOT)/straight や $(ROOT)/.cache ではない — 以前はここが
-  # 誤っており、$XDG_CACHE_HOME を考慮していなかった）。$(ROOT)/eln-cache は
-  # dot-tangle 等の `-Q` バッチ実行が early-init.el を経由せず作る別物の副産物
-  # （$HOME/.emacs.d が本リポジトリへのシンボリックリンクであるため、-Q の既定
-  # user-emacs-directory がここを指す）なので、これも別途削除する。$(ROOT)/.etc /
-  # $(ROOT)/.var（no-littering-etc-directory / -var-directory）はリポジトリ直下
-  # のままなので従来どおり。
+  # distclean-deps: パッケージの clone、eln-cache、no-littering の実行時状態を削除する（破壊的）。
+  # 実キャッシュは $(ROOT) の外（$XDG_CACHE_HOME/emacs/）にあるので、MY_D_CACHE_DIR で消す。
+  # $(ROOT)/eln-cache は、-Q のバッチ実行が作る別物の副産物。
   distclean-deps:
 	@echo "[distclean-deps] remove $(MY_D_CACHE_DIR) (straight/ + eln-cache/ + other per-package caches under XDG_CACHE_HOME)"
 	@rm -rf "$(MY_D_CACHE_DIR)"
 	@echo "[distclean-deps] remove stray $(ROOT)/eln-cache (from -Q batch runs; ~/.emacs.d symlinks here) and $(ROOT)/.etc $(ROOT)/.var"
 	@rm -rf "$(ROOT)/eln-cache" "$(ROOT)/.etc" "$(ROOT)/.var"
 
-  # ---- dot-tangle : README.org の dot ソースブロックを svg/*.dot として書き出す ---------
-  # Appendix の :header-args:dot: :tangle svg/*.dot に従い、org-babel-tangle-file の
-  # LANG 引数に "dot" を渡して dot 言語のブロックだけを対象に書き出す。design_spec.org は
-  # 廃止済み（内容は README.org の Modular Loader & Core Suite 内の各モジュール節、および
-  # Appendix に統合された）ため、対象は $(ORG) のみでよい。
+  # ---- dot-tangle : README.org の dot ブロックを svg/*.dot へ書き出す ---------------
   dot-tangle: $(ORG)
 	@echo "[dot-tangle] $(ORG) -> $(SVGDIR)/*.dot"
 	@$(EMACS_Q) \
@@ -1134,11 +1029,8 @@ git diff README.org   # 差分を確認してコミットする
      --eval "(setq org-confirm-babel-evaluate nil noninteractive t)" \
      --eval "(org-babel-tangle-file \"$(ORG)\" nil \"dot\")"
 
-  # ---- dot-svg : svg/*.dot を dot -Tsvg で同名の svg/*.svg へレンダリングする -----------
-  # figures と同じ差分ルール（*.dot が対応する *.svg より新しい、または *.svg が無い場合の
-  # み再生成）。dot コマンドが無ければ、その場でインストール手順を案内して失敗する。
-  # 日本語ラベルを含む図は、fontconfig で解決できる CJK 対応フォント
-  # （例: Noto Sans CJK JP）が dot ソース側の fontname に指定されている前提。
+  # ---- dot-svg : svg/*.dot を svg/*.svg へ（*.dot が新しいときだけ）-------------------
+  # 日本語ラベルの図は、dot ソースの fontname に CJK 対応フォントを指定している前提。
   dot-svg: dot-tangle
 	@command -v "$(DOT)" >/dev/null 2>&1 || { \
      echo "[dot-svg] $(DOT) not found. Install with: brew install graphviz (or apt-get install graphviz)"; \
@@ -1160,9 +1052,7 @@ git diff README.org   # 差分を確認してコミットする
    done; \
    echo "[dot-svg] done ($$count rendered)"
 
-  # ---- mmd-tangle : README.org の mermaid ソースブロックを svg/*.mmd として書き出す ------
-  # :header-args:mermaid: :tangle svg/*.mmd に従い、LANG 引数に "mermaid" を渡して
-  # tangle する。mermaid ブロックを持つのは README.org（tangle-flow.mmd）のみ。
+  # ---- mmd-tangle : README.org の mermaid ブロックを svg/*.mmd へ書き出す -------------
   mmd-tangle: $(ORG)
 	@echo "[mmd-tangle] $(ORG) -> $(SVGDIR)/*.mmd"
 	@$(EMACS_Q) \
@@ -1171,13 +1061,8 @@ git diff README.org   # 差分を確認してコミットする
      --eval "(setq org-confirm-babel-evaluate nil noninteractive t)" \
      --eval "(org-babel-tangle-file \"$(ORG)\" nil \"mermaid\")"
 
-  # ---- mmd-svg : svg/*.mmd を mmdc で同名の svg/*.svg へレンダリングする ----------------
-  # mmdc（@mermaid-js/mermaid-cli）は内部で Puppeteer 経由の Chrome を必要とする。
-  # mmdc が同梱する puppeteer-core は特定バージョンの Chrome に固定されているため、
-  # `npx puppeteer browsers install chrome`（や chrome-headless-shell）で入れた
-  # 別バージョンでは一致せず、依然として "Could not find Chrome" で失敗することを実機で
-  # 確認済み。確実なのは PUPPETEER_CONFIG に executablePath を明示すること —
-  # バージョン不一致があっても executablePath を直接指定すれば通ることを確認済み。
+  # ---- mmd-svg : svg/*.mmd を mmdc で svg/*.svg へ -----------------------------------
+  # mmdc の Chrome が見つからないときは、PUPPETEER_CONFIG に executablePath を書いた JSON を渡す
   # （例: make mmd-svg PUPPETEER_CONFIG=puppeteer-config.json）。
   mmd-svg: mmd-tangle
 	@command -v "$(MMDC)" >/dev/null 2>&1 || { \
@@ -1202,13 +1087,7 @@ git diff README.org   # 差分を確認してコミットする
          }; \
        else \
          "$(MMDC)" -i "$$f" -o "$$svg" -b white || { \
-           echo "[mmd-svg] mmdc failed. mmdc's bundled puppeteer-core is pinned to a"; \
-           echo "[mmd-svg] specific Chrome build, so \"npx puppeteer browsers install\""; \
-           echo "[mmd-svg] usually fetches a DIFFERENT version and still fails to match."; \
-           echo "[mmd-svg] The reliable fix is to point PUPPETEER_CONFIG at any Chrome/"; \
-           echo "[mmd-svg] Chromium binary you already have (version mismatch is fine"; \
-           echo "[mmd-svg] once executablePath is set explicitly):"; \
-           echo "[mmd-svg]   {\"executablePath\": \"/path/to/chrome\", \"args\": [\"--no-sandbox\"]}"; \
+           echo "[mmd-svg] mmdc failed. Set PUPPETEER_CONFIG to a JSON with executablePath"; \
            echo "[mmd-svg]   make mmd-svg PUPPETEER_CONFIG=puppeteer-config.json"; \
            exit 1; \
          }; \
@@ -1222,10 +1101,7 @@ git diff README.org   # 差分を確認してコミットする
   diagrams: dot-svg mmd-svg
 	@echo "[diagrams] $(SVGDIR)/*.dot, $(SVGDIR)/*.mmd -> $(SVGDIR)/*.svg up to date"
 
-  # ---- clean-diagrams : diagrams が生成した *.dot / *.mmd / *.svg を削除 ---------------
-  # *.dot・*.mmd と同名の *.svg のみを対象とする（$(SVGDIR) 配下に手動で置いた無関係な
-  # ファイル、たとえば demo.png や emacs_keybindings_cheatsheet.svg のような tangle 元を
-  # 持たない手動アセットを誤って消さないよう、tangle 由来のソースが存在するものだけ削除する）。
+  # ---- clean-diagrams : *.dot / *.mmd と、同名の *.svg を削除する（手動のアセットは残す）----
   clean-diagrams:
 	@echo "[clean-diagrams] remove generated *.dot / *.mmd / *.svg under $(SVGDIR)"
 	@if [ -d "$(SVGDIR)" ]; then \
@@ -1236,18 +1112,10 @@ git diff README.org   # 差分を確認してコミットする
      done; \
    fi
 
-  # ---- stage : 追跡対象だけを stage する ------------------------------------------
-  # 中止の判定には、削除（--diff-filter=d で除外）を含めない。TRACKED の外にあるファイルの削除は、
-  # 以前追跡していたファイルを消した意図の変更である（例: tools.org を org/tools.org へ移したときの、
-  # 旧パスの削除）。除外パターンを付けると Git が名前変更の対応を組めず、旧パスが「外のファイルの
-  # ステージ」に見えてしまうため、削除は見ない。追加・変更が TRACKED の外にあれば、従来どおり中止する。
-  # このリポジトリで git が追跡するのは README.org などの少数のファイルだけで、
-  # それ以外（lisp/ personal/ scripts/ Makefile ChangeLog など）は tangle の生成物として
-  # .gitignore されている。`git add .` は .gitignore にまだ書いていない新規ファイルまで
-  # 拾うため、追跡対象を TRACKED に列挙し、そのパスだけを stage する。
-  # ステージ済みのファイルに TRACKED の外のものが混ざっていれば、コミット前に中止する
-  # （`:(exclude)` の pathspec を TRACKED から組み立てるので、許可リストは TRACKED の 1 か所）。
-  # 追跡するファイルが増えたら TRACKED に足す。
+  # ---- stage : 追跡対象（TRACKED）だけを stage する ------------------------------------
+  # git が追跡するのは少数のファイルだけで、残りは tangle の生成物として .gitignore される。
+  # `git add .` の代わりに使う。TRACKED の外のファイルの追加・変更がステージ済みなら中止する
+  # （削除は、名前変更の旧パスを含むので見ない）。追跡するファイルが増えたら TRACKED に足す。
   TRACKED := README.org org AGENTS.md demo.png puppeteer-config.json .gitignore svg
 
   .PHONY: stage
@@ -1265,7 +1133,6 @@ git diff README.org   # 差分を確認してコミットする
 	@echo ""
 	@echo "  # ビルド"
 	@echo "  make                          # 既定 = onepass-init（tangle -> 差分バイトコンパイル）"
-	@echo "  make onepass-q                # -Q 最小環境で tangle -> 全バイトコンパイル"
 	@echo "  make tangle                   # README.org と org/*.org を .el 群・scripts へ tangle するだけ"
 	@echo "  make reload                   # clean + tangle + check-cookies（README.org 差し替え後に使う）"
 	@echo "  make clean                    # *.elc を削除"
@@ -1292,7 +1159,7 @@ git diff README.org   # 差分を確認してコミットする
 	@echo "  make check-tangle             # :tangle を継承できていない src block を検出"
 	@echo "  make check-emphasis           # 効かない =verbatim=/~code~/*bold* を検出"
 	@echo "  make check-fboundp-guards     # (fboundp 'X) ガードと #'X 参照の整合性を検査"
-	@echo "  make check-modules            # modules.el の一覧・層の順序・provide・未登録 .el を検査"
+	@echo "  make check-modules            # modules.el の一覧・core と features の順序・provide・未登録 .el を検査"
 	@echo "  make check-orphans            # tangle 先から外れた生成物（古い .el など）を一覧"
 	@echo "  make verify                   # lint + check-bytecomp + check-cheatsheet + smoketest（コミット前の確認）"
 	@echo "  make install-hooks            # コミット前に make lint を通す Git のフックを入れる（uninstall-hooks で外す）"
@@ -1309,41 +1176,17 @@ git diff README.org   # 差分を確認してコミットする
 	@echo "  make smoketest                # init を読み込んで起動・キー・補完の動作を確かめる（約 40 秒、lint には含めない）"
 	@echo "  make cheatsheet               # キーバインド一覧 SVG を実際のキーマップから作り直す（約 40 秒）"
 	@echo "  make check-cheatsheet         # コミット済みの一覧 SVG が今のキーマップと同じかを調べる（約 40 秒、lint には含めない）"
-	@echo "  make package-lint             # MELPA 形式のパッケージヘッダ検証（要 package-lint）"
 	@echo ""
 	@echo "  # コミット"
 	@echo "  make stage                    # 追跡対象（TRACKED）だけを stage。それ以外が混ざれば中止"
 	@echo ""
-	@echo "  # その他"
-	@echo "  make show-files               # lisp/ personal/ user-lisp/ 配下の .el 一覧"
-	@echo "  make echo-paths               # 解決済みの各種パスを表示（デバッグ用）"
-	@echo ""
 	@echo "個別の変数上書き例: make onepass-init STRICT_BYTE_WARN=1 NATIVE_COMPILE=0"
 
-  # ---- figures : *.svg を rsvg-convert で同名の *.pdf へ事前変換 -------------------
-  # 本文書（および他の org 文書）の LaTeX/PDF エクスポートは、SVG を
-  # svg パッケージ経由で Inkscape に渡す方式を採用していない（mactex-no-gui 環境に
-  # Inkscape が無く、実機で `Inkscape version not detected` により失敗することを
-  # 確認済み）。代わりに $(SVGDIR)/*.svg を事前に同名の *.pdf へ変換しておき、
-  # orgx-export--svg-to-pdf-graphics（orgx/orgx-export.el 側）が LaTeX エクスポート時に
-  # \includegraphics の拡張子を .svg -> .pdf に書き換える運用を前提とする。
-  #
-  # 差分のみ変換する（*.svg が対応する *.pdf より新しい、または *.pdf が無い場合のみ
-  # 変換を実行）。rsvg-convert コマンドが無ければ、その場でインストール手順を
-  # 案内して失敗する（CI では未インストールを黙って無視しない）。
-  # diagrams（dot/mmd -> svg）を先に実行し、変換元の *.svg が揃っていることを保証してから
-  # svg -> pdf の変換に入る。
-  #
-  # mmdc（Mermaid）が出力する *.svg はラベルをすべて <foreignObject> 内の HTML
-  # （<div>/<span>）として埋め込む。librsvg は foreignObject を描画できない
-  # （実機で svg/tangle-flow.pdf のラベルが全て空白になることを確認済み）ため、
-  # 同名の *.mmd が存在する *.svg（= Mermaid 由来）だけは rsvg-convert を使わず、
-  # Puppeteer（実ブラウザエンジン）で HTML を正しく描画できる mmdc 自身に
-  # -o *.pdf で直接 PDF を吐かせる（mmdc 12 以降は -f（pdfFit）が廃止され、
-  # 用紙を指定しなければ図に合わせた大きさになる。-f を付けると unknown option で失敗する）。dot（Graphviz）由来の *.svg は
-  # ネイティブな <text> 要素だけで構成されるため、従来どおり rsvg-convert で問題ない。
-  # mmd-svg と同じ理由で mmdc 側の Chrome 解決に失敗しうるため、$(PUPPETEER_CONFIG)
-  # が設定されていれば同様に -p で渡す。
+  # ---- figures : *.svg を同名の *.pdf へ事前変換する（LaTeX/PDF export 用）--------------
+  # LaTeX export は Inkscape を使わず、orgx-export--svg-to-pdf-graphics が \includegraphics の
+  # .svg を .pdf に書き換える。Mermaid 由来の *.svg は <foreignObject> を使い rsvg-convert で描けない
+  # ので、mmdc に直接 PDF を書かせる。dot 由来の *.svg は rsvg-convert で変換する。
+  # 差分だけ変換する。変換コマンドが無ければ、案内を出して失敗する。
   figures: diagrams
 	@command -v "$(RSVG_CONVERT)" >/dev/null 2>&1 || { \
   	  echo "[figures] $(RSVG_CONVERT) not found. Install with: brew install librsvg"; \
@@ -1379,9 +1222,7 @@ git diff README.org   # 差分を確認してコミットする
   	 done; \
   	 echo "[figures] done ($$count converted)"
 
-  # ---- clean-figures : figures が生成した *.pdf を削除 ------------------------------
-  # *.svg と同名の *.pdf のみを対象とする（$(SVGDIR) 配下に手動で置いた無関係な
-  # *.pdf を誤って消さないよう、対応する *.svg が存在するものだけ削除する）。
+  # ---- clean-figures : figures が作った *.pdf（対応する *.svg があるもの）を削除する ----
   clean-figures:
 	@echo "[clean-figures] remove generated *.pdf under $(SVGDIR)"
 	@if [ -d "$(SVGDIR)" ]; then \
@@ -1545,8 +1386,9 @@ git diff README.org   # 差分を確認してコミットする
   # 読み込み前の警告（未宣言の変数・関数）は出ない。約 40 秒かかるので lint には含めない。
   # 本体は scripts/check-bytecomp.el（org/tools.org の Appendix: check-bytecomp.el を参照）。
   # ---- check-modules : lisp/modules.el と lisp/ 配下の整合性を検査する -----------------
-  # my:modules と my:modules-extra に挙がるモジュールの実在と provide、層の並び順、
-  # 上位層への明示的な require、どちらにも載らない .el を、Emacs なしで検査する。
+  # my:modules と my:modules-extra に挙がるモジュールの実在と provide、core と features の並び順、
+  # 後ろのモジュールへの require、ui-leader-*map の割り当ての守り、どちらにも載らない .el を、
+  # Emacs なしで検査する。
   # 本体は scripts/check_modules.py（org/tools.org の Appendix: check_modules.py を参照）。
   .PHONY: check-modules stats check-docs bench-startup install-hooks uninstall-hooks smoketest-daemon test-fresh auto-refactor
   check-modules:
@@ -1676,20 +1518,6 @@ git diff README.org   # 差分を確認してコミットする
   lint: check-tangle check-emphasis check-cookies check-fboundp-guards check-modules check-orphans check-docs checkdoc
 	@echo "[lint] all checks passed"
 
-  # ---- package-lint : 任意 — load-path 上に package-lint が必要 --------------------
-  # MELPA 形式のパッケージヘッダと依存宣言を検証する。
-  # 個人設定のワークフローでは不要だが、モジュールを独立パッケージとして切り出す際に
-  # 有用である。
-  # インストール: M-x package-install RET package-lint RET
-  .PHONY: package-lint
-  package-lint:
-	@echo "[package-lint] scanning $(LISPDIR) ..."; \
-  	 $(EMACS_Q) $(EVAL_LEAF) \
-  	   --eval "(require 'package-lint nil t)" \
-  	   --eval "(if (featurep 'package-lint) \
-  	               (let ((files (directory-files-recursively \"$(LISPDIR)\" \"\\\\.el$$\"))) \
-  	                 (dolist (f files) (package-lint-batch-and-exit))) \
-  	               (message \"[package-lint] not installed; skipping\"))""
 #+end_src
 
 * Appendix: tangle-flow.mmd — tangle フローの図解ソース（Mermaid）
@@ -2178,6 +2006,17 @@ digraph personal_override_contract {
 #+begin_src text :tangle ChangeLog :comments no
 2026-12-05  YAMASHITA Takao  <tjy1965@gmail.com>
 
+	* README.org (Architecture, tangle の説明), org/tools.org (check_modules.py), AGENTS.md: 層の説明を、
+	実際の検査（core と features の 2 段、my:modules の並び、ui-leader-*map の割り当ての守り）に合わせた。
+	check_modules.py の説明の「4 点」を、実際の 5 点に直した。AGENTS.md の autoload 専用モジュールに
+	ui-nano-modeline-items を足した。
+	* README.org (Makefile): 803 行から 623 行に減らした。onepass-q（と、そのための straight / leaf の
+	注入用の変数）、show-files、echo-paths、package-lint を削除した。経緯を述べる長いコメントを短くした。
+	clean-diagrams、figures、distclean-deps は、LaTeX export と掃除に使うので残した。
+	* AGENTS.md: 611 行から 191 行に減らした。経緯の記述（design_spec、eln-cache、日付つきの監査）、
+	§4 と §10 と §12 の重複、Makefile の長い表を削り、主要なターゲットだけにした。
+	コーディング規則の番号と check_docs.py が読む数・構成図は残した。入れ子の条件分岐を避け
+	if-let* / when-let* を使うこと、平易な言葉で説明することを加えた。
 	* org/{ui,auth,completion,orgx,vcs,dev,utils}.org: tangle 先を lisp/features/ に統合した
 	（lisp/core/ は変えない）。実際の依存は core を土台にした下向きだけで、ui から utils の
 	7 層は互いに require していない。機能名、my:modules、load-path は変えていない。
