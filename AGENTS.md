@@ -392,6 +392,11 @@ early-init → core → ui → auth → completion → orgx → vcs → dev → 
   安全。
 - フレームの状態（色・フェイス）を *参照* するコードは、さらに
   `(run-with-timer 0 nil ...)` による 1 tick の遅延が必要。
+- 常駐デーモンは launchd の LaunchAgent（`~/Library/LaunchAgents/com.ac1965.emacs-daemon.plist`、
+  `emacs --fg-daemon`）で動く。plist はこのリポジトリの管理外（個人設定として dotfiles の
+  `private` アーカイブで管理）。止め方・起動の仕方・注意点は dotfiles の `AGENTS.md`
+  （「Emacs デーモン」の節）を見る。launchd 経由の常駐は `emacsclient -e t` が `t` を返すかで
+  確かめる（`make smoketest-daemon` は手動起動のテストで、launchd 経由は確かめない）。
 
 ### Org lazy-loading
 
