@@ -16,9 +16,9 @@ YAMASHITA Takao (ac1965) の個人用 Emacs 設定。Org 文書とコードを�
 | `scripts/*` | `org/tools.org` |
 | `Makefile`、`LICENSE`、`ChangeLog`、`svg/*.dot` / `svg/*.mmd` | `README.org` |
 
-`org-babel-tangle` により、100 個の `.el` ターゲット（`lisp/` 配下 85 個〔`lisp/modules.el` を含む〕、
+`org-babel-tangle` により、101 個の `.el` ターゲット（`lisp/` 配下 85 個〔`lisp/modules.el` を含む〕、
 `personal/` 配下 7 個、`user-lisp/` 配下 1 個、ルートの `early-init.el` と `init.el`、
-`scripts/` の 5 個の `.el`）が生成される。数を変えたら `make check-docs` が教える。
+`scripts/` の 6 個の `.el`）が生成される。数を変えたら `make check-docs` が教える。
 
 `README.org` の散文は日本語（`#+LANGUAGE: ja`）。英語にするのは、見出し、`:CUSTOM_ID:` の値、
 `;;; <file>.el ends here`、`lexical-binding` クッキー、ライセンスのヘッダー、docstring、
@@ -52,7 +52,7 @@ Installation 節の `# build-info:begin` と `# build-info:end` の間は
 │   └── features/   (72; ui 16 / auth 3 / completion 9 / orgx 14 / vcs 4 / dev 18 / utils 8)
 ├── personal/       (7) ユーザー・デバイス別。lisp/modules.el より前にロード
 ├── user-lisp/      (1) 個人用ライブラリ（Emacs 31 の user-lisp）
-├── scripts/        (20) org/tools.org から tangle したヘルパー
+├── scripts/        (23) org/tools.org から tangle したヘルパー
 ├── svg/            図ソースと描画済み .svg
 ├── .var/           実行時の状態。削除しない
 └── .etc/           外部リソース

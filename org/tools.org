@@ -20,6 +20,7 @@
 - =scripts/claude_org_roam_export.py= 、 =scripts/update_build_info.py=
 - =scripts/check-bytecomp.el= 、 =scripts/cheatsheet.el= 、 =scripts/check_modules.py= 、 =scripts/stats.py=
 - =scripts/compose.py= 、 =scripts/shot.sh= 、 =scripts/demo-layout.el=
+- =scripts/demo-video.sh= 、 =scripts/demo_video.py= 、 =scripts/demo-video.el=
 - =scripts/orphans.el= 、 =scripts/smoketest.el= 、 =scripts/smoketest_daemon.py= 、 =scripts/test_fresh.py= 、 =scripts/auto_refactor.py= 、 =scripts/pre-commit=
 
 tangle は =make tangle= が、 =README.org= や =org/*.org= とあわせて行います。tangle 先は =../scripts/= です。
@@ -2882,6 +2883,356 @@ python3 scripts/compose.py /tmp/dark.png /tmp/light.png demo.png \\
 
   if __name__ == "__main__":
       sys.exit(main())
+#+end_src
+
+* Appendix: demo.mp4 — デモ動画の撮影スクリプト
+:PROPERTIES:
+:CUSTOM_ID: appendix-demo-video
+:END:
+
+=demo.mp4= （README の「Clone and First Steps」の上にあるデモ動画）を、同じ手順で撮り直すための 3 つのスクリプトです。
+いずれも =scripts/= へ tangle されます。動画は、ウィンドウ操作、consult と vertico、multiple-cursors、magit の 4 場面を、
+約 2 分で見せます。
+
+| ファイル | 役割 |
+|----------+------|
+| =scripts/demo-video.el= | Emacs の中で、デモ前の状態に戻す・画面下に場面の見出しを出す、の 2 つの関数を置く（ =-l= で読み込む） |
+| =scripts/demo_video.py= | キー入力の台本。System Events で、実際のキー入力を Emacs へ送る |
+| =scripts/demo-video.sh= | 使い捨ての Git リポジトリを作り、Emacs を整え、録画して、MP4 に変換する |
+
+** 使い方
+
+#+begin_example
+# 約 2 分半かかります。撮影の間は、キーボードにもマウスにも触れないでください
+scripts/demo-video.sh demo.mp4
+
+# 動画の横幅（既定 1800 ピクセル）を変える
+DEMO_WIDTH=1440 scripts/demo-video.sh demo.mp4
+#+end_example
+
+*撮影の流れ*
+
+1. =DEMO_DIR= （既定は =/tmp/emacs-demo-video= ）に、買い物リストの小さな Git リポジトリを作ります。
+   =shopping.py= と =notes.txt= と =README.md= があり、2 つのファイルに未コミットの変更を入れておきます
+   （magit のステージとコミットの題材です）。あなたの設定のリポジトリは使いません
+2. Emacs を起動し、 =demo-video.el= を読み込んで、 =emacsclient= で受け付ける状態にします
+3. =screencapture -v= で画面全体の録画を始め、 =demo_video.py= がキーを送ります
+4. 台本が終わったら録画を止め、 =ffmpeg= で H.264 の MP4（音声なし）に変換します
+
+*台本の場面*
+
+- *vertico と consult* — =M-SPC f= でファイルを開き、 =M-SPC RET= でバッファを切り替える。
+  =M-SPC /= （consult-line）、 =M-SPC s m= （consult-imenu）、 =M-SPC s r= （consult-ripgrep）で検索する
+- *ウィンドウ操作* — 左右と上下に分割（ =M-SPC w v= 、 =M-SPC w s= ）、 =ace-window= で移動（ =M-SPC w w= ）、
+  均等化（ ~M-SPC w =~ ）、レイアウトの undo と redo（ =M-SPC w r= 、 =M-SPC w R= ）、他のウィンドウを閉じる（ =M-SPC w o= ）
+- *multiple-cursors* — 4 行を選んで =mc/edit-lines= （ =M-SPC c l= ）で行頭に =- [ ]= とスペースを同時に入れる。
+  続けて =mc/mark-all-like-this-dwim= （ =M-SPC c m= ）で、同じ単語を一度に置き換える
+- *magit* — =M-SPC g s= で状態を開き、差分を展開し、ステージして、 =c c= でコミットする。ログも見せる
+
+*設計上の注記*
+
+- キー入力は、 =unread-command-events= ではなく、System Events の =keystroke= と =key code= で送ります。
+  普段の操作と同じく、OS から Emacs へキーが届くので、リーダーキーやミニバッファの動きがそのまま映ります。
+  キー入力の表示（KeyCastr など）は使いません。Option キーを Meta として使う設定（ =mac-option-modifier= が =meta= ）が前提です
+- =C-SPC= は macOS の入力ソース切り替えと衝突するので、キーを押さず、 =emacsclient= でマークを置きます。
+  =mark-sexp= も同じです（この 2 つはキー操作ではなく結果だけが映ります）
+- 日本語は IME を通ると不安定なので、 =keystroke= で打つ文字（検索語、コミットメッセージ）は英数字だけにします。
+  =demo-video.sh= は撮影の間だけ入力ソースを英字（ =com.apple.keylayout.ABC= ）にします（ =macism= が無ければ何もしません）
+- キー入力は Emacs が前面にあるときだけ届きます。撮影中に他のアプリを前面に出すと、そのアプリへ入力が飛びます。
+  台本の最初と、 =demo-video.sh= の最初で、Emacs を前面に出します。画面がロックされているときは、撮影せずに失敗します
+- magit の =S= （すべてステージ）は =Stage all changes? (y or n)= と確認するので、 =y= を返します。
+  コミットメッセージは、この設定のコミット規約（ =type(scope): 要約= ）に合わせます。合わないと、コミットの確認が増えて台本が止まります
+- 撮り直すたびに、リポジトリは作り直します。Emacs は、コマンドラインに =demo-video.el= を含むものだけを終了させます
+  （普段使いの Emacs は巻き込みません）
+
+** demo-video.el
+:PROPERTIES:
+:header-args:emacs-lisp: :tangle ../scripts/demo-video.el :mkdirp yes
+:END:
+
+#+NAME: demo-video-el
+#+begin_src emacs-lisp
+  ;;; demo-video.el --- デモ動画の撮影を補助する -*- lexical-binding: t; -*-
+
+  ;; scripts/demo-video.sh が `-l' で読み込む。キーを送る台本は scripts/demo_video.py にある。
+  ;; ここには、台本が `emacsclient -e' で呼ぶ 3 つの関数だけを置く。
+
+  (require 'server)
+
+  (defun demo-video-reset (&optional dir)
+    "デモの開始前の状態に戻す。
+  ファイルのバッファをすべて閉じ、ウィンドウを 1 つにして *scratch* を出す。
+  DIR があれば、*scratch* の作業ディレクトリにする（ファイルを開く場所になる）。"
+    (interactive)
+    (while (> (minibuffer-depth) 0)
+      (ignore-errors (abort-recursive-edit)))
+    (delete-other-windows)
+    (dolist (buf (buffer-list))
+      (unless (or (string-prefix-p " " (buffer-name buf))
+                  (member (buffer-name buf) '("*scratch*" "*Messages*")))
+        (with-current-buffer buf
+          (set-buffer-modified-p nil)
+          (let ((kill-buffer-query-functions nil))
+            (ignore-errors (kill-buffer buf))))))
+    (switch-to-buffer "*scratch*")
+    (when dir
+      (setq default-directory (file-name-as-directory dir))))
+
+  (defun demo-video-say (text)
+    "画面下のエコーエリアに、場面の見出し TEXT を出す。"
+    (message "▶ %s" text))
+
+  (defun demo-video-show (name)
+    "バッファ NAME を、いま選んでいるウィンドウに出す。"
+    (switch-to-buffer name))
+
+  (unless (server-running-p)
+    (server-start))
+
+  (provide 'demo-video)
+  ;;; demo-video.el ends here
+#+end_src
+
+** demo_video.py
+:PROPERTIES:
+:header-args:python: :tangle ../scripts/demo_video.py :tangle-mode (identity #o755) :mkdirp yes :comments no
+:END:
+
+#+NAME: demo-video-py
+#+begin_src python
+  #!/usr/bin/env python3
+  """デモ動画の台本。実際のキー入力を System Events で Emacs へ送る。
+
+  scripts/demo-video.sh が、録画を始めたあとに呼ぶ。標準ライブラリだけで動く。
+  Emacs 側の関数は scripts/demo-video.el にある（emacsclient -e で呼ぶ）。
+  """
+
+  from __future__ import annotations
+
+  import subprocess
+  import time
+
+  # RET と TAB は文字ではなくキーコードで送る。
+  KEY_CODES = {"RET": 36, "TAB": 48}
+  MODIFIERS = {"C": "control down", "M": "option down", "S": "shift down"}
+
+
+  def osa(command: str) -> None:
+      """System Events に command を実行させる。"""
+      subprocess.run(
+          ["osascript", "-e", f'tell application "System Events" to {command}'],
+          check=True,
+      )
+
+
+  def ev(form: str) -> None:
+      """Emacs で form を評価する（見えない操作と、見出しの表示に使う）。"""
+      subprocess.run(["emacsclient", "-e", form], capture_output=True, timeout=20)
+
+
+  def escape(text: str) -> str:
+      return text.replace("\\", "\\\\").replace('"', '\\"')
+
+
+  def key(token: str) -> None:
+      """C-n、M-SPC、RET のような 1 つのキーを送る。"""
+      mods = []
+      while len(token) > 2 and token[1] == "-" and token[0] in MODIFIERS:
+          mods.append(MODIFIERS[token[0]])
+          token = token[2:]
+      using = " using {" + ", ".join(mods) + "}" if mods else ""
+      if token in KEY_CODES:
+          osa(f"key code {KEY_CODES[token]}{using}")
+      elif token == "SPC":
+          osa(f'keystroke " "{using}')
+      elif token == "<":
+          # keystroke "<" は Option との組み合わせで別の文字になるので、キーコードで送る。
+          osa("key code 43 using {option down, shift down}")
+      else:
+          osa(f'keystroke "{escape(token)}"{using}')
+
+
+  def keys(sequence: str, gap: float = 0.45) -> None:
+      """空白で区切ったキーを、gap 秒ずつ空けて送る。"""
+      for token in sequence.split():
+          key(token)
+          time.sleep(gap)
+
+
+  def typ(text: str) -> None:
+      """文字を 1 つずつ打つ（打っている様子が見えるよう、少し空ける）。"""
+      for char in text:
+          osa(f'keystroke "{escape(char)}"')
+          time.sleep(0.12)
+
+
+  def say(text: str) -> None:
+      ev(f'(demo-video-say "{escape(text)}")')
+
+
+  def wait(seconds: float) -> None:
+      time.sleep(seconds)
+
+
+  def scene_files_and_windows() -> None:
+      say("デモ開始: vertico + consult でファイルを開く")
+      keys("M-SPC f"); wait(0.6); typ("shopp"); wait(1.2); keys("RET"); wait(1)
+      say("ウィンドウ操作: 右に分割 → バッファ切替")
+      keys("M-SPC w v"); wait(0.8); keys("M-SPC ."); wait(0.6)
+      keys("M-SPC RET"); wait(0.8); typ("notes.txt"); wait(1); keys("RET"); wait(1)
+      say("下に分割して ace-window で移動")
+      keys("M-SPC w s"); wait(0.8)
+      keys("M-SPC w w"); wait(1.6); keys("a"); wait(1)
+      keys("M-SPC w w"); wait(1.6); keys("d"); wait(1)
+      keys("M-SPC w ="); wait(1)
+      say("レイアウトを undo / redo")
+      keys("M-SPC w r"); wait(1); keys("M-SPC w R"); wait(1)
+      keys("M-SPC w o"); wait(1)
+      ev('(demo-video-show "shopping.py")'); wait(1)
+
+
+  def scene_consult() -> None:
+      say("consult-line: バッファ内を検索")
+      keys("M-SPC /"); wait(1.2); typ("price"); wait(1)
+      keys("C-n"); wait(0.8); keys("C-n"); wait(0.8); keys("RET"); wait(1)
+      say("consult-imenu: 関数へジャンプ")
+      keys("M-SPC s m"); wait(1.6); keys("C-n"); wait(1); keys("RET"); wait(1.2)
+      say("consult-ripgrep: プロジェクト全体を検索")
+      keys("M-SPC s r"); wait(0.8); typ("todo"); wait(2)
+      keys("C-n"); wait(1); keys("RET"); wait(1.2)
+
+
+  def scene_multiple_cursors() -> None:
+      say("multiple-cursors: 4 行を同時に編集 (edit-lines)")
+      keys("M-<"); wait(0.6)
+      ev("(set-mark-command nil)"); wait(0.4)   # C-SPC は入力ソースの切り替えと衝突する
+      keys("C-n C-n C-n"); wait(0.8)
+      keys("M-SPC c l"); wait(1); keys("C-a"); typ("- [ ] "); wait(1.5)
+      keys("C-g"); wait(1)
+      say("同じ単語をすべて選んで置換 (mark-all-like-this)")
+      keys("M-<"); wait(0.4); keys("C-s"); typ("todo"); keys("RET"); wait(0.8)
+      keys("M-b"); wait(0.4)
+      ev("(mark-sexp)"); wait(0.6)
+      keys("M-SPC c m"); wait(1.4); typ("TODO"); wait(1.5)
+      keys("C-g"); wait(1.2); keys("C-x C-s"); wait(1)
+
+
+  def scene_magit() -> None:
+      say("magit: 差分を見てステージ → コミット")
+      keys("M-SPC g s"); wait(2); keys("n n n"); wait(0.8)
+      keys("TAB"); wait(1.5); keys("s"); wait(1.2)
+      keys("g"); wait(0.8); keys("S"); wait(1.2); keys("y"); wait(1.2)
+      keys("c c"); wait(2.5)
+      typ("docs(demo): update shopping list"); wait(1)
+      keys("C-c C-c"); wait(2)
+      keys("l l"); wait(2.5); keys("q"); wait(1.5)
+      say("デモ終了"); wait(1.5)
+
+
+  def main() -> int:
+      subprocess.run(["osascript", "-e", 'tell application "Emacs" to activate'])
+      wait(1.5)
+      scene_files_and_windows()
+      scene_consult()
+      scene_multiple_cursors()
+      scene_magit()
+      return 0
+
+
+  if __name__ == "__main__":
+      raise SystemExit(main())
+#+end_src
+
+** demo-video.sh
+:PROPERTIES:
+:header-args:zsh: :tangle ../scripts/demo-video.sh :tangle-mode (identity #o755) :mkdirp yes :comments no
+:END:
+
+#+NAME: demo-video-sh
+#+begin_src zsh
+  #!/bin/zsh
+  # README のデモ動画を撮る。
+  #   scripts/demo-video.sh <出力.mp4>
+  # 環境変数: DEMO_DIR（作業ディレクトリ。既定 /tmp/emacs-demo-video）、
+  #           EMACS_APP（既定 /Applications/Emacs.app）、
+  #           DEMO_WIDTH（動画の横幅。既定 1800）
+  # 必要なもの: macOS、ffmpeg、画面収録とアクセシビリティの許可
+  set -u
+  ROOT=${0:A:h:h}
+  OUT=${1:?usage: demo-video.sh <out.mp4>}
+  export DEMO_DIR=${DEMO_DIR:-/tmp/emacs-demo-video}
+  EMACS_APP=${EMACS_APP:-/Applications/Emacs.app}
+  WIDTH=${DEMO_WIDTH:-1800}
+  PATTERN="MacOS/Emacs.*demo-video.el"
+  REPO=$DEMO_DIR/repo
+  RAW=$DEMO_DIR/raw.mov
+
+  # 画面がロックされていると、録画に何も写らない。
+  if ioreg -n Root -d1 -a 2>/dev/null | grep -A1 CGSSessionScreenIsLocked | grep -q '<true/>'; then
+    print "画面がロックされているため撮影できません。ロックを解除してから実行してください。"
+    exit 1
+  fi
+  command -v ffmpeg >/dev/null || { print "ffmpeg が見つかりません"; exit 1; }
+
+  # 入力ソースは、撮影の間だけ英字にして、終わりに元へ戻す。
+  IME_BACKUP=$(macism 2>/dev/null)
+  REC_PID=
+  cleanup() {
+    [[ -n $REC_PID ]] && kill -INT $REC_PID 2>/dev/null
+    pkill -9 -f "$PATTERN" 2>/dev/null
+    [[ -n $IME_BACKUP ]] && macism $IME_BACKUP >/dev/null 2>&1
+  }
+  trap cleanup EXIT
+  macism com.apple.keylayout.ABC >/dev/null 2>&1
+
+  # 使い捨てのリポジトリ。shopping.py と README.md の変更は未コミットのまま残す。
+  rm -rf $DEMO_DIR; mkdir -p $REPO; cd $REPO
+  git init -q -b main
+  git config user.name demo; git config user.email demo@example.com
+  cat > shopping.py <<'PY'
+  # 買い物リストの小さな集計スクリプト
+  items = [
+      ("apple", 3, 120),
+      ("banana", 5, 80),
+      ("cherry", 10, 30),
+  ]
+
+  def total(items):
+      return sum(qty * price for _, qty, price in items)
+
+  def show(items):
+      for name, qty, price in items:
+          print(name, qty, price)
+
+  if __name__ == "__main__":
+      show(items)
+      print("total:", total(items))
+  PY
+  printf 'todo: apple を買う\ntodo: banana を買う\ntodo: cherry を買う\ntodo: durian は買わない\n' > notes.txt
+  printf '# demo\n' > README.md
+  git add -A; git commit -qm "初期コミット"
+  print '# 変更あり' >> README.md
+  sed -i '' 's/"cherry", 10, 30/"cherry", 12, 30/' shopping.py
+
+  # Emacs を起動し、emacsclient を受け付けるまで待つ。
+  $EMACS_APP/Contents/MacOS/Emacs --init-directory $ROOT -l $ROOT/scripts/demo-video.el \
+    >$DEMO_DIR/emacs.log 2>&1 &
+  for i in {1..120}; do emacsclient -e t >/dev/null 2>&1 && break; sleep 1; done
+  emacsclient -e t >/dev/null 2>&1 || { print "Emacs が起動しません: $DEMO_DIR/emacs.log"; exit 1; }
+  emacsclient -e "(demo-video-reset \"$REPO/\")" >/dev/null
+  osascript -e 'tell application "Emacs" to activate'; sleep 2
+
+  # 録画して、台本を流す。止めるときは、録画を SIGINT で閉じる。
+  screencapture -v $RAW &
+  REC_PID=$!
+  sleep 2
+  python3 $ROOT/scripts/demo_video.py; RC=$?
+  sleep 1
+  kill -INT $REC_PID; wait $REC_PID 2>/dev/null; REC_PID=
+  (( RC == 0 )) || { print "台本が失敗しました（終了コード $RC）"; exit $RC; }
+
+  ffmpeg -v error -y -i $RAW -vf "scale=$WIDTH:-2" -c:v libx264 -crf 24 -pix_fmt yuv420p -an $OUT \
+    && print "saved $OUT"
 #+end_src
 
 * Appendix: cheatsheet.el — キーバインド一覧の SVG を実際のキーマップから作る
