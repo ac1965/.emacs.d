@@ -1169,6 +1169,7 @@ git diff README.org   # 差分を確認してコミットする
 	@echo "  make test-fresh               # 一時ディレクトリへ clone し、README の手順で組み立てて確かめる（数分）"
 	@echo "  make auto-refactor            # Claude Code に警告を無人で直させ、ブランチに残す（マージ・push はしない）"
 	@echo "  make check-docs               # README.org と AGENTS.md の数・名前を実コードと照合"
+	@echo "  make compile                  # lisp/ などを byte-compile と native-compile する（起動が約 0.1 秒速くなる。reload のあとに実行）"
 	@echo "  make bench-startup            # 起動時間を測り、基準と比べる（BENCH_ARGS=\"--runs 8 --save\" で基準を保存）"
 	@echo "  make clean-orphans            # 上の生成物を削除（reload の最後の段で自動実行）"
 	@echo "  make stats                    # 層ごとのファイル数・行数・コメント率を表示"
@@ -1415,6 +1416,23 @@ git diff README.org   # 差分を確認してコミットする
   BENCH_ARGS ?=
   bench-startup:
 	@python3 scripts/bench_startup.py --root "$(ROOT)" --emacs "$(EMACS)" $(BENCH_ARGS)
+
+  # ---- compile : lisp/ personal/ user-lisp/ を byte-compile し、native-compile する ----------
+  # .elc が無いと、自前のモジュールはソースを毎回解釈実行する。JIT は .elc だけを対象にするので、
+  # .eln も作られない。起動を速くするため、先に両方を作る（約 0.1 秒速くなる）。
+  # 明示的な実行なので、電池駆動でも native-compile する。init を読み込むバッチ Emacs は
+  # straight のキャッシュを書き換えるため、実行前に .bak へ退避して、終わったら戻す。
+  # make reload は *.elc を消すので、reload のあとに、もう一度実行する。
+  .PHONY: compile
+  compile:
+	@echo "[compile] byte-compile + native-compile ($(LISPDIR) $(PERSONALDIR) $(USERLISPDIR))"
+	@cache="$${XDG_CACHE_HOME:-$$HOME/.cache}/emacs/straight"; \
+  	  for f in "$$cache"/build-*-cache.el; do [ -f "$$f" ] && cp "$$f" "$$f.bak"; done; \
+  	  $(EMACS_BATCH) -l "$(EARLY)" -l "$(INIT)" \
+  	    --eval "(setq native-comp-async-on-battery-power t)" \
+  	    --eval "(let ((dirs (seq-filter #'file-directory-p (list \"$(LISPDIR)\" \"$(PERSONALDIR)\" \"$(USERLISPDIR)\")))) (dolist (d dirs) (byte-recompile-directory d 0)) (when (and (fboundp 'native-comp-available-p) (native-comp-available-p)) (native-compile-async dirs 'recursively)))" \
+  	    --eval "(message \"[compile] done\")"; rc=$$?; \
+  	  for f in "$$cache"/build-*-cache.el.bak; do [ -f "$$f" ] && mv "$$f" "$${f%.bak}"; done; exit $$rc
 
   # ---- smoketest-daemon : デーモンモードのスモークテスト --------------------------------------
   # emacs --daemon で起動し、フレームを作る前後の状態を確かめる（グラフィカルなフレームが数秒出る）。
@@ -2007,6 +2025,14 @@ digraph personal_override_contract {
 #+NAME: changelog
 #+begin_src text :tangle ChangeLog :comments no
 2026-12-06  YAMASHITA Takao  <tjy1965@gmail.com>
+
+	* README.org (Makefile): make compile を足した。lisp/、personal/、user-lisp/ を
+	byte-compile し、native-compile する。.elc が無いと、自前のモジュールはソースを毎回
+	解釈実行し、JIT も働かない（JIT は .elc だけを対象にする）。電池駆動では、core-native が
+	native-comp-async-on-battery-power を nil にするので、非同期の native-compile も止まる。
+	そこで、起動の前にビルドで作っておく。make reload が *.elc を消すので、reload のあとに
+	実行する。バッチ Emacs が straight のキャッシュを書き換えるので、.bak に退避して戻す。
+	window-setup 完了までは、約 0.75 秒から約 0.61 秒になった。
 
 	* org/boot.org (init.el): 起動中の init.el の前半を、約 0.19 秒短くした。
 	1. (require 'url) を呼ばないようにした。url 関連の変数は先に設定してあるので、url.el は
