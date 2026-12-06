@@ -1104,6 +1104,10 @@ Emacs 31 で強化された組み込み機能の設定を持ちます。
   - =C-x C-x= で、リージョンを再ハイライトしません。
   - help と compilation と messages のバッファは、閉じると kill され、 kill するとレイアウトが戻ります。
   - =C-h l= は、表示中も内容を更新します。
+- *安全性と編集の既定値* — [[https://github.com/jamescherti/minimal-emacs.d][minimal-emacs.d]] から取り入れました。
+  ファイル内の =eval= を実行しません（ =enable-local-eval= ）。他アプリでコピーした内容は、削除や kill の前に
+  kill-ring へ退避します。文末の空白 2 つを前提にしません（日本語向け）。折りたたまれた部分では整形が改行しません。
+  =narrow-to-region= など、確認が出る組み込みコマンドは、確認なしで使えます。
 - *組み込みのモード* — =repeat-mode= と =global-so-long-mode= （極端に長い行を持つファイルで Emacs が固まるのを防ぐ）を、
   =after-init-hook= で有効にします。
 
@@ -1131,6 +1135,8 @@ Emacs 31 で強化された組み込み機能の設定を持ちます。
   ;; - show-paren、undo-fu/vundo、ace-window、visual-line-mode を設定する
   ;; - 意味単位のテキスト選択のため expreg（構文木。C-= で拡大、C-M-= で縮小）を設定する
   ;; - autorevert、transient、hl-line、hideshow、eldoc を設定する
+  ;; - 安全性と編集の既定値（enable-local-eval nil、クリップボードの退避、
+  ;;   sentence-end-double-space nil など。minimal-emacs.d 由来）を設定する
   ;; - 組み込みの `repeat-mode'（繰り返しキー。smerge などの `:repeat t' が生きる）と
   ;;   `global-so-long-mode'（極端に長い行を含むファイルで Emacs が固まるのを防ぐ）を
   ;;   `after-init-hook' で有効にする
@@ -1205,8 +1211,32 @@ Emacs 31 で強化された組み込み機能の設定を持ちます。
 
   (leaf autorevert :straight nil
     :custom ((auto-revert-interval . 2)
-             (auto-revert-verbose . nil))
+             (auto-revert-verbose . nil)
+             ;; Dired など、ファイルを持たないバッファも読み直す。
+             (global-auto-revert-non-file-buffers . t)
+             (global-auto-revert-ignore-modes . '(Buffer-menu-mode)))
     :global-minor-mode global-auto-revert-mode)
+
+  ;; minimal-emacs.d 由来の、安全性と編集の既定値。
+  (leaf core-editing-defaults :straight nil
+    :custom
+    ;; ファイル内の eval 形式を実行しない（信頼できないファイルを開くときの危険を減らす）。
+    ((enable-local-eval . nil)
+     ;; 他アプリでコピーした内容が、Emacs の削除や kill で消えないよう kill-ring に退避する。
+     (save-interprogram-paste-before-kill . t)
+     (kill-do-not-save-duplicates . t)
+     ;; 日本語の文章では、文末の空白 2 つを前提にしない。
+     (sentence-end-double-space . nil)
+     ;; 折りたたみや隠れたリンクの途中で、整形が改行しない（Org の折りたたみを壊さない）。
+     (fill-nobreak-invisible . t))
+    :config
+    ;; 確認の出る組み込みコマンドを、確認なしで使えるようにする。
+    (dolist (cmd '(list-timers narrow-to-region narrow-to-page
+                               upcase-region downcase-region list-threads
+                               erase-buffer scroll-left set-goal-column))
+      (put cmd 'disabled nil))
+    (with-eval-after-load 'dired
+      (put 'dired-find-alternate-file 'disabled nil)))
 
   ;; transient-history-file、transient-levels-file、transient-values-file は
   ;; defcustom（transient.el）である。setopt を用いる。
