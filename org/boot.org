@@ -558,9 +558,12 @@ gcmh が担当します。
 URL 状態ディレクトリ — =url.el= より前でなければならない理由
 
 =url.el= は初回ロード時に、変数の既定値を使ってファイルを作りにいきます。つまり
-=(require 'url)= より前に設定しておかないと、ファイルは =~/.emacs.d/url/= 配下に作られて
+=url.el= を読む前に設定しておかないと、ファイルは =~/.emacs.d/url/= 配下に作られて
 しまいます。一度作られてしまえば後から変数を変えても手遅れなので、ここはロード順が決定的に
 重要です。
+
+起動を速くするため、 =init.el= は =(require 'url)= を呼びません。変数だけを先に設定しておけば、
+=url.el= は最初に使われたとき（ =url-retrieve= などの autoload）に、その値で読み込まれます。
 
 *straight.el のブートストラップ*
 
@@ -698,8 +701,9 @@ native-comp が走ります。
 
   (dolist (d (list url-configuration-directory url-cache-directory))
     (make-directory d t))
+  ;; (require 'url) は起動時に読まない。上の変数を先に設定してあるので、url.el は最初に
+  ;; 使われたとき（autoload）に、この値でファイルを作る。起動で約 0.05 秒を節約する。
 
-  (require 'url)
 
   ;;; -------------------------------------------------------------------------
   ;;; 2. straight.el のブートストラップ
@@ -813,15 +817,62 @@ native-comp が走ります。
   ;; exec-path-from-shell-arguments の '("-l") はログインシェルのフラグを保持している
   ;; （/etc/paths.d から PATH を構築するため macOS では必須）が、変数リストが短くなった
   ;; ぶんシェルの作業量は減る。
+  (defvar bootstrap--shell-env-file
+    (expand-file-name "shell-env.eld"
+                      (or (bound-and-true-p my:d:var) user-emacs-directory))
+    "Cache of the login shell's PATH and LANG, so startup need not run a shell.")
+
+  (defun bootstrap--shell-env-stamp ()
+    "Return SHELL and the change times of the shell startup files.
+The cached environment is reused only while this value stays the same."
+    (cons (getenv "SHELL")
+          (mapcar (lambda (f)
+                    (when-let* ((a (file-attributes (expand-file-name f "~/"))))
+                      (float-time (file-attribute-modification-time a))))
+                  '(".zshenv" ".zprofile" ".zshrc" ".zlogin"
+                    ".profile" ".bash_profile" ".bashrc"))))
+
+  (defun bootstrap--apply-shell-env (alist)
+    "Set each (NAME . VALUE) in ALIST in the environment, and `exec-path'."
+    (dolist (kv alist)
+      (setenv (car kv) (cdr kv))
+      (when (equal (car kv) "PATH")
+        (setq exec-path (append (parse-colon-path (cdr kv))
+                                (list exec-directory)))
+        (when (boundp 'eshell-path-env)
+          (setq eshell-path-env (cdr kv))))))
+
+  (defun bootstrap--import-shell-env ()
+    "Import PATH and LANG from the login shell, using a one-day cache.
+The cache is used while the shell startup files are unchanged.  Delete
+`bootstrap--shell-env-file' to force a fresh read."
+    (let* ((stamp (bootstrap--shell-env-stamp))
+           (cache (ignore-errors
+                    (with-temp-buffer
+                      (insert-file-contents bootstrap--shell-env-file)
+                      (read (current-buffer))))))
+      (if (and (equal (nth 0 cache) stamp)
+               (numberp (nth 1 cache))
+               (< (- (float-time) (nth 1 cache)) 86400)
+               (consp (nth 2 cache)))
+          (bootstrap--apply-shell-env (nth 2 cache))
+        (setopt exec-path-from-shell-check-startup-files nil
+                exec-path-from-shell-arguments '("-l")
+                exec-path-from-shell-variables '("PATH" "LANG"))
+        (exec-path-from-shell-initialize)
+        (ignore-errors
+          (with-temp-file bootstrap--shell-env-file
+            (prin1 (list stamp (float-time)
+                         (mapcar (lambda (v) (cons v (getenv v)))
+                                 '("PATH" "LANG")))
+                   (current-buffer)))))))
+
   (leaf exec-path-from-shell
     :straight t
     :when (and (eq system-type 'darwin)
                (or (daemonp) (memq window-system '(mac ns))))
     :config
-    (setopt exec-path-from-shell-check-startup-files nil
-            exec-path-from-shell-arguments '("-l")
-            exec-path-from-shell-variables '("PATH" "LANG"))
-    (exec-path-from-shell-initialize))
+    (bootstrap--import-shell-env))
 
   ;;; -------------------------------------------------------------------------
   ;;; 7. 起動性能のパラメータ
