@@ -2675,12 +2675,29 @@ python3 scripts/compose.py /tmp/dark.png /tmp/light.png demo.png \\
        (demo--log (format "ERROR %S" err))
        (with-temp-file (expand-file-name "error" demo-dir) (insert (format "%S" err))))))
 
+  (defun demo--run-when-ready (fn)
+    "起動後のアイドル読み込みが終わってから、FN を実行する。
+Corfu や Vertico などは `window-setup-hook' より後に読まれる。その前に場面を組むと、
+最後の 1 文字を流しても補完が起動しない。最大 2 分待つ。
+アイドルタイマーは、アイドルになるたびに 1 回しか動かないので、普通のタイマーで繰り返す。"
+    (let ((timer nil) (count 0))
+      (setq timer
+            (run-with-timer
+             0.5 0.5
+             (lambda ()
+               (setq count (1+ count))
+               (when (or (null (bound-and-true-p modules--queue)) (> count 240))
+                 (cancel-timer timer)
+                 (demo--log (format "modules ready after %d checks" count))
+                 (funcall fn)))))))
+
   (add-hook 'window-setup-hook
-            (pcase demo-scene
-              ('complete #'demo-scene-complete)
-              ('vertico  #'demo-scene-vertico)
-              ('tabs     #'demo-scene-tabs)
-              (_         #'demo-layout))
+            (let ((scene (pcase demo-scene
+                           ('complete #'demo-scene-complete)
+                           ('vertico  #'demo-scene-vertico)
+                           ('tabs     #'demo-scene-tabs)
+                           (_         #'demo-layout))))
+              (lambda () (demo--run-when-ready scene)))
             90)
 
   (provide 'demo-layout)
