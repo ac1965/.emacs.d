@@ -1060,6 +1060,7 @@ ASCII のソース ID は =utils-ime-ascii-source= で変更できます。既�
 | =M-x my/smoketest-terminal= | 子の =emacs -nw= を疑似端末で動かし、corfu-terminal が候補を文字で描くかを確かめる |
 | =M-x my/smoketest-gui= | posframe、Corfu、popupinfo の子フレームが、実際に見える状態になるかを確かめる |
 | =M-x my/smoketest= | 上の 3 つをまとめて実行する |
+| =M-x my/report-issue= （ =M-SPC h r= ） | 不具合の調査に要る情報を集める（下の「不具合の報告」を参照） |
 
 結果は =*Smoketest*= バッファに、 =PASS= 、 =FAIL= 、 =SKIP= の行で並びます。
 サーバが無い環境や、グラフィカルでないフレームでは、該当の確認が =SKIP= になります。
@@ -1075,6 +1076,21 @@ ASCII のソース ID は =utils-ime-ascii-source= で変更できます。既�
 - C の候補は、 =printf(const char * _Nonnull, ...)= のように、名前のあとに型の情報が付きます。
   このため候補の一致は「期待する名前で始まる」ことで判定します。
 - サーバが補完要求に答えない場合は、合流の不具合と区別するため、以降の確認を =SKIP= にします。
+
+*不具合の報告* （ =M-SPC h r= ）
+
+不具合に気づいたら、 =M-SPC h r= を押します。調査に要る情報を =*Issue Report*= バッファに集め、
+同じ内容をキルリングにもコピーするので、そのまま貼れます。
+
+- 環境（Emacs の版、デーモンか、起動からの時間、フレームの種類、今のバッファ）
+- 直近のキー操作と、それが実行したコマンド（ =<コマンド名>= の形）。古いものから順に並ぶ。
+  Emacs が覚えているのは直近 300 個までなので、不具合のあと、すぐに押します。
+- 開いているバッファ（名前、メジャーモード、ファイル）
+- =*Messages*= 、 =*Warnings*= 、 =*Backtrace*= の末尾（あるものだけ）
+- デーモンのログ =log/emacs-daemon.err.log= の末尾
+
+キー操作は加工せずに載せます。パスワードの入力中に打ったキーも含まれうるので、
+貼る前に中身を読んでください。 =*Backtrace*= などは、閉じると取れません。
 
 *実行中は何も入力しないでください* 。GUI の確認は、キー入力を送ってタイマーとポップアップを待つため、
 手でキーを打つと結果が狂います。
@@ -1112,6 +1128,9 @@ ASCII のソース ID は =utils-ime-ascii-source= で変更できます。既�
   ;; - `my/smoketest' ほか: 起動中の Emacs で、LSP サーバとの接続（`my/smoketest-lsp'）、
   ;;   端末フレーム（`my/smoketest-terminal'）、GUI のフレーム（`my/smoketest-gui'）を確かめ、
   ;;   結果を *Smoketest* バッファに出す
+  ;; - `my/report-issue' (M-SPC h r): 不具合の調査に要る情報（環境、直近のキー操作とコマンド、
+  ;;   バッファ、*Messages* などの末尾、デーモンのログの末尾）を *Issue Report* に集め、
+  ;;   キルリングにもコピーする
   ;;; Code:
 
   (eval-when-compile (require 'subr-x))
@@ -1473,6 +1492,142 @@ nothing can be typed into a file the child happens to restore."
     (utils-diagnostics--smoketest-terminal)
     (utils-diagnostics--smoketest-gui)
     (utils-diagnostics--smoketest-report))
+
+  ;; ── 不具合の報告 ─────────────────────────────────────────────────────────────
+
+  (defvar ui-leader-h-map)
+  (defvar no-littering-var-directory)
+
+  (defconst utils-diagnostics--report-messages-lines 80
+    "Number of trailing lines of *Messages* that `my/report-issue' includes.")
+
+  (defconst utils-diagnostics--report-log-lines 40
+    "Number of trailing lines of the daemon log that `my/report-issue' includes.")
+
+  (defun utils-diagnostics--tail-of-current-buffer (n)
+    "Return the last N lines of the current buffer, without text properties."
+    (save-excursion
+      (goto-char (point-max))
+      (forward-line (- n))
+      (string-trim-right
+       (buffer-substring-no-properties (point) (point-max)))))
+
+  (defun utils-diagnostics--buffer-tail (name n)
+    "Return the last N lines of the buffer named NAME, or nil if it is gone."
+    (when-let* ((buf (get-buffer name)))
+      (with-current-buffer buf
+        (utils-diagnostics--tail-of-current-buffer n))))
+
+  (defun utils-diagnostics--file-tail (file n)
+    "Return the last N lines of FILE, or nil if it cannot be read.
+  Only the last 16 KiB are read, so a long log stays cheap."
+    (when (file-readable-p file)
+      (with-temp-buffer
+        (let ((size (file-attribute-size (file-attributes file))))
+          (insert-file-contents file nil (max 0 (- size 16384)) size)
+          (utils-diagnostics--tail-of-current-buffer n)))))
+
+  (defun utils-diagnostics--format-keys ()
+    "Return the recent keys and the commands they ran, as lines of text.
+  A command is written as <name>; a key as `key-description' shows it."
+    (mapconcat
+     (lambda (chunk)
+       (mapconcat
+        (lambda (e)
+          (if (and (consp e) (memq (car e) '(nil t)))
+              (format "<%s>" (cdr e))
+            (key-description (vector e))))
+        chunk " "))
+     (seq-partition (append (recent-keys t) nil) 12)
+     "\n"))
+
+  (defun utils-diagnostics--section (title body)
+    "Return a report section named TITLE holding BODY (\"(none)\" if empty)."
+    (format "## %s\n%s\n\n" title (if (and body (not (string-empty-p body)))
+                                      body "(none)")))
+
+  (defun utils-diagnostics--buffer-list-text ()
+    "Return one line per visible buffer: name, major mode and file."
+    (mapconcat
+     (lambda (b)
+       (format "%s\t%s\t%s" (buffer-name b)
+               (buffer-local-value 'major-mode b)
+               (or (buffer-file-name b) "")))
+     (seq-take (seq-remove (lambda (b) (string-prefix-p " " (buffer-name b)))
+                           (buffer-list))
+               40)
+     "\n"))
+
+  (defun my/report-issue ()
+    "Collect what is needed to investigate a problem into *Issue Report*.
+  The report holds the environment, the recent keys and commands, the buffers,
+  the tail of *Messages*, *Warnings* and *Backtrace*, and the tail of the
+  daemon log.  It is also copied to the kill ring, ready to paste.
+  The recent keys are included as they are, so they may contain what was
+  typed into a password prompt.  Read the report before sharing it."
+    (interactive)
+    (let* ((origin (current-buffer))
+           (log (and (bound-and-true-p no-littering-var-directory)
+                     (expand-file-name "log/emacs-daemon.err.log"
+                                       no-littering-var-directory)))
+           (text
+            (concat
+             (utils-diagnostics--section
+              "Environment"
+              (format (concat "Emacs: %s (%s)\ndaemon: %s, pid %d, uptime %s\n"
+                              "init-time: %s, modules loaded: %d\n"
+                              "frames: %s\ncurrent buffer: %s (%s) %s\n"
+                              "default-directory: %s")
+                      emacs-version system-configuration
+                      (if (daemonp) "yes" "no") (emacs-pid) (emacs-uptime)
+                      (emacs-init-time)
+                      (length (bound-and-true-p my:modules-load-times))
+                      (mapconcat (lambda (f) (format "%s" (framep f)))
+                                 (frame-list) " ")
+                      (buffer-name origin)
+                      (buffer-local-value 'major-mode origin)
+                      (or (buffer-file-name origin) "")
+                      (buffer-local-value 'default-directory origin)))
+             (utils-diagnostics--section
+              "Recent keys and commands (oldest first)"
+              (utils-diagnostics--format-keys))
+             (utils-diagnostics--section
+              "Buffers" (utils-diagnostics--buffer-list-text))
+             (utils-diagnostics--section
+              "*Messages* (tail)"
+              (utils-diagnostics--buffer-tail
+               "*Messages*" utils-diagnostics--report-messages-lines))
+             (utils-diagnostics--section
+              "*Warnings* (tail)"
+              (utils-diagnostics--buffer-tail "*Warnings*" 40))
+             (utils-diagnostics--section
+              "*Backtrace* (tail)"
+              (utils-diagnostics--buffer-tail "*Backtrace*" 60))
+             (utils-diagnostics--section
+              (format "Daemon log (tail): %s" (or log "unknown"))
+              (and log (utils-diagnostics--file-tail
+                        log utils-diagnostics--report-log-lines))))))
+      (kill-new text)
+      (with-current-buffer (get-buffer-create "*Issue Report*")
+        (let ((inhibit-read-only t))
+          (erase-buffer)
+          (insert text))
+        (special-mode)
+        (goto-char (point-min))
+        (pop-to-buffer (current-buffer)))
+      (message "Issue report copied to the kill ring (%d characters)"
+               (length text))))
+
+  (defun utils-diagnostics--bind-report-key ()
+    "Bind `my/report-issue' to `r' in `ui-leader-h-map' when it exists."
+    (when (and (boundp 'ui-leader-h-map) (keymapp ui-leader-h-map))
+      (keymap-set ui-leader-h-map "r" #'my/report-issue)))
+
+  ;; このモジュールは起動後のアイドル時間に読まれ、after-init-hook が済んでいることがある。
+  ;; 済んでいれば、今すぐ割り当てる。ui-keys が map を作る（depth 0）のは、それより前。
+  (if after-init-time
+      (utils-diagnostics--bind-report-key)
+    (add-hook 'after-init-hook #'utils-diagnostics--bind-report-key 90))
 
   (provide 'utils-diagnostics)
   ;;; utils-diagnostics.el ends here
