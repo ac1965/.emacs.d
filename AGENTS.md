@@ -70,7 +70,9 @@ Installation 節の `# build-info:begin` と `# build-info:end` の間は
 - 起動中に同期で読むのは `my:modules-startup`（`my:modules` の部分集合）だけ。残りはフレームが出たあとの
   アイドル時間に、`my:modules` の順で少しずつ読む（`my:modules-defer` が nil なら従来どおり、バッチは常に一括）。
   後から読んだモジュールが `after-init-hook` などに足した関数は、`modules--require-and-replay` が読み込み直後に呼ぶ。
-  すぐ目に見える設定（フォント、テーマ）は `my:modules-startup` に足す。
+  すぐ目に見える設定（フォント、テーマ、UI バンドルの登録 `ui-bundles`）は `my:modules-startup` に足す。
+  `after-init-hook` で登録簿を引くもの（`core-switches`）は、登録が遅れると空振りする。遅れた登録は
+  `core-switches-register` が、選ばれているものだけその場で有効にする。
 - 任意の拡張は `my:modules-extra`（`personal/user.el` で設定）。
 - `core` は `features` を `require` しない。`features` は `my:modules` で後ろにあるモジュールを `require`
   しない。`make check-modules` が検査する。
