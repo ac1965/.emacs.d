@@ -2059,6 +2059,65 @@ digraph personal_override_contract {
 }
 #+end_src
 
+* Appendix: 再構築の手順 — Emacs を更新したあと、キャッシュを消したあと
+:PROPERTIES:
+:CUSTOM_ID: appendix-rebuild
+:END:
+
+本設定は、起動を速くするため、 =.elc= と =.eln= を先に作っておく前提です。そのため、Emacs 本体を
+入れ替えたときや、キャッシュを消したときは、このリポジトリでも作り直しが要ります。
+
+*A. Emacs を最新にしたあと* （ =~/.local/bin/build-emacs-macos.sh= ）
+
+[[https://github.com/ac1965/dotfiles/blob/master/.local/bin/build-emacs-macos.sh][build-emacs-macos.sh]] で
+Emacs をビルドし直すと、 =.elc= と =.eln= は、古い Emacs で作られたままになります。
+次の順で、このリポジトリを作り直します。
+
+#+begin_example
+launchctl bootout gui/$(id -u)/com.ac1965.emacs-daemon
+cd ~/.emacs.d
+python3 scripts/update_build_info.py
+make reload
+make compile
+make verify
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.ac1965.emacs-daemon.plist
+emacsclient -e t
+#+end_example
+
+- デーモンは、古い Emacs のまま動き続けるので、先に止めます。
+- =update_build_info.py= は、 [[#installation][Installation]] 節の build-info の表を、新しい Emacs の値に書き換えます。
+- =make reload= は、生成物を作り直し、古い =*.elc= を消します。 =make compile= が、新しい Emacs で
+  =.elc= と =.eln= を作ります。
+- Emacs の版が変わると、同梱の Org や eglot、project の版も変わることがあります。
+  =make verify= の smoketest が、同梱版を使えているかを確かめます。
+- パッケージ（ =straight= ）の版は変わりません。 =versions/default.el= の commit のままです。
+  パッケージも更新したいときは、[[#packages][Package Management]] の更新の流れに従います。
+- 最後の =emacsclient -e t= が =t= を返せば、デーモンは動いています。
+
+*B. キャッシュを消したあと* （ =cd ~/.emacs.d && rm -fr ~/.cache/emacs eln-cache lisp personal= ）
+
+パッケージの clone とビルド結果、 =.eln= 、生成した =lisp/= と =personal/= を消したので、
+全部を作り直します。パッケージは、 =versions/default.el= の commit に揃えます。
+
+#+begin_example
+launchctl bootout gui/$(id -u)/com.ac1965.emacs-daemon
+cd ~/.emacs.d
+make reload
+make thaw
+make compile
+make verify
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.ac1965.emacs-daemon.plist
+emacsclient -e t
+#+end_example
+
+- =make reload= が =lisp/= と =personal/= を、Org 文書から tangle し直します。
+- =make thaw= は、全パッケージを clone（深さは =full= ）し、 =versions/default.el= の commit に
+  戻します。ネットワークが要り、時間がかかります。
+- =make compile= が、 =.elc= と =.eln= を作ります。 =thaw= より前には実行しません。パッケージの版が
+  決まる前に、コンパイルすることになるためです。
+- =versions/default.el= が無い（ =make freeze= を一度もしていない）ときは、 =make thaw= が止まります。
+  その場合は、 =make thaw= を飛ばして、最新の版で作ります。そのあと、動作を確かめてから =make freeze= で記録します。
+
 * Changelog
 :PROPERTIES:
 :CUSTOM_ID: changelog
@@ -2076,6 +2135,8 @@ digraph personal_override_contract {
 	* README.org (Makefile: freeze, thaw, TRACKED), org/boot.org (early-init.el), AGENTS.md: パッケージの
 	バージョンを固定する仕組みを足した。lockfile は versions/default.el で、make freeze が書き出し、
 	make thaw が戻す。固定した commit を取り出せるよう、straight の clone の深さを full にした。
+	* README.org (Appendix: 再構築の手順): Emacs を更新したあと、キャッシュを消したあとに、このリポジトリで
+	行う手順を足した。
 
 	* org/dev.org (dev-lsp-eglot), org/core.org (core-native), AGENTS.md: 今日の変更に、散文とコメントを合わせた。
 	consult-eglot の依存を同梱版に固定していること、非同期 native-compile の設定（バッテリー駆動中の停止、
