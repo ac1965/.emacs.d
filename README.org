@@ -569,9 +569,11 @@ load-path 上の可用性を保証してくれるので、そこで =:require t=
 =my:modules= に載っていないモジュールには、もう一つ別の系統があります。 =my:modules-extra=
 です。
 
-autoload との違いは、遅延しない点にあります。ローダは =(append my:modules my:modules-extra)=
-として両者を連結するので、extra のモジュールも通常のシーケンスの中で require されます。
-つまりこれは「遅延ロード」ではなく「オプトイン」の仕組みです。
+autoload との違いは、使わなくても読み込まれる点にあります。ローダは =(append my:modules my:modules-extra)=
+として両者を連結するので、extra のモジュールも =my:modules= と同じ順序の中で require されます。
+extra は起動中ではなく、最初のフレームが出たあとのアイドル時間に読み込まれます
+（ =my:modules-startup= に挙げた場合を除く）。呼ばれたときに初めて読む autoload とは違い、
+必ず読み込まれます。つまりこれは「必要になったら読む」仕組みではなく「オプトイン」の仕組みです。
 
 =personal/user.el= が宣言しているのは次の 5 つです。macOS では、これに加えて =personal/device-darwin.el= が =dev-apple-music= を足します。
 
@@ -735,6 +737,11 @@ macOS では =exec-path-from-shell= がログインシェルを起動して =exe
 2 番目が効くのは、これらのキーを export しているログインプロファイルを読み込む理由が、
 そもそも無くなるからです。結果として =exec-path-from-shell= のコストは、最小構成のログイン
 シェルを起動するという、削りようのない部分だけになります。
+
+3. 取り込んだ =PATH= と =LANG= を、 =.var/shell-env.eld= に 1 日だけキャッシュします
+   （ =bootstrap--import-shell-env= ）。キャッシュが新しいあいだは、ログインシェルを起動せずに
+   値を読み込みます。シェルの設定ファイルが変わったときと、1 日たったときは、読み直します。
+   削りようのない部分も、毎回は払わないことになります。
 
 ** Coding Rules
 :PROPERTIES:
@@ -1733,7 +1740,7 @@ digraph boot_flow {
 
   p1 [label="Phase 1\nearly-init.el\npackage.el 無効化 / GC 一時緩和"];
   p2 [label="Phase 2\ninit.el\nstraight + leaf ブートストラップ / personal を読む"];
-  p3 [label="Phase 3\nmodules.el\nmy:modules を順番にロード" fillcolor="#E1F5EE" color="#0F6E56" fontcolor="#04342C"];
+  p3 [label="Phase 3\nmodules.el\nmy:modules-startup を読み、残りは起動後のアイドルに読む" fillcolor="#E1F5EE" color="#0F6E56" fontcolor="#04342C"];
 
   p1 -> p2 -> p3;
 }
@@ -2029,6 +2036,17 @@ digraph personal_override_contract {
 #+NAME: changelog
 #+begin_src text :tangle ChangeLog :comments no
 2026-12-06  YAMASHITA Takao  <tjy1965@gmail.com>
+
+	* org/boot.org (modules.el), org/core.org (core-switches): 遅延ロードで、nano modeline と
+	LSP が有効にならなくなっていたのを直した。ui-bundles と dev-lsp-bridge は起動のあとに読まれ、
+	after-init-hook の時点では登録簿が空だった（"Unknown UI choice: nano"）。ui-bundles を
+	my:modules-startup に足した。core-switches-register は、after-init のあとに登録された
+	選択中のバックエンドを、その場で有効にする。
+
+	* README.org (Optional Extra Modules, shell 環境変数の取り込み, 01_boot_flow.dot), svg/01_boot_flow.svg:
+	遅延ロードとシェル環境のキャッシュに合わせて、散文と図を直した。my:modules-extra も
+	起動後のアイドル時間に読むこと、PATH と LANG を 1 日キャッシュすること、Phase 3 が
+	my:modules-startup だけを先に読むことを書いた。
 
 	* org/tools.org (smoketest_daemon.py): デーモンが応答したあと、アイドル時間の遅延ロードが
 	終わるまで（最大 90 秒）待ってから確認する。待たないと、未ロードのモジュールのせいで

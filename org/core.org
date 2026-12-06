@@ -1714,6 +1714,8 @@ dirvish の有効化は、起動時間を縮めるため、最初に dired が�
 
 =after-init-hook= で、 =core-switches--activate= が、選ばれた UI のバンドルと LSP のバックエンドを有効にします。結果は
 メッセージで出します（有効にした／有効にできなかった／見つからない）。未知の選択肢は、メッセージを出して何もしません。
+ただし、アイドル時間の遅延ロードでまだ読み込み中のときは、登録されていない選択肢を黙って待ちます。あとから
+=core-switches-register= で登録された時点で、選ばれている選択肢なら、その場で有効にします。
 
 このモジュールは、層の原則を破らずにバックエンドを切り替える、という少し曲芸的なことを
 しています。
@@ -1786,14 +1788,31 @@ dirvish の有効化は、起動時間を縮めるため、最初に dired が�
   :library (where to load it from), :label (the name used in messages) and
   :package (the third-party library, used only to tell if it is installed).")
 
+  (defvar core-switches--activated nil
+    "Non-nil once `core-switches--activate' has run at the end of startup.")
+
+  (defvar core-switches--enabled nil
+    "List of kinds (`ui' or `lsp') whose selected choice is already enabled.")
+
+  (defun core-switches--selected (kind)
+    "Return the choice selected for KIND."
+    (if (eq kind 'ui) my:use-ui my:use-lsp))
+
   (defun core-switches-register (kind choice enable-fn library label &optional package)
     "Register CHOICE of KIND, enabled by ENABLE-FN defined in LIBRARY.
   KIND is `ui' or `lsp'.  LABEL names the backend in messages.  PACKAGE, when
   given, is the third-party library the backend wraps.  An autoload for
-  ENABLE-FN is declared, so LIBRARY is loaded only when it is called."
+  ENABLE-FN is declared, so LIBRARY is loaded only when it is called.
+  A module loaded after startup (idle-time loading) registers too late for
+  `core-switches--activate'.  Enable CHOICE right away in that case, when it
+  is the selected one and not yet enabled."
     (setf (alist-get (cons kind choice) core-switches--registry nil nil #'equal)
           (list :enable enable-fn :library library :label label :package package))
-    (autoload enable-fn library (format "Enable %s." label) t))
+    (autoload enable-fn library (format "Enable %s." label) t)
+    (when (and core-switches--activated
+               (not (memq kind core-switches--enabled))
+               (eq choice (core-switches--selected kind)))
+      (core-switches--activate-kind kind choice)))
 
   (defun core-switches--entry (kind choice)
     "Return the registered plist for CHOICE of KIND, or nil."
@@ -1845,12 +1864,17 @@ dirvish の有効化は、起動時間を縮めるため、最初に dired が�
   ;; （デバッグ可能、除去可能、重複登録に対して安全）というプロジェクト全体の規約にも
   ;; 合致する。
   (defun core-switches--activate-kind (kind choice)
-    "Activate CHOICE of KIND and report the outcome.  Do nothing for `none'."
-    (unless (eq choice 'none)
+    "Activate CHOICE of KIND and report the outcome.  Do nothing for `none'.
+  A choice not registered yet is left silently while modules are still
+  being loaded; `core-switches-register' enables it when it arrives."
+    (unless (or (eq choice 'none)
+                (and (null (core-switches--entry kind choice))
+                     (bound-and-true-p modules--queue)))
       (let ((noun  (nth 0 (alist-get kind core-switches--kinds)))
             (short (nth 1 (alist-get kind core-switches--kinds))))
         (cond
          ((core-switches--enable kind choice)
+          (add-to-list 'core-switches--enabled kind)
           (message "[switches] %s: %s" noun choice))
          ((core-switches--present-p kind choice)
           (message "[switches] %s seems present but could not enable: %s" short choice))
@@ -1859,7 +1883,9 @@ dirvish の有効化は、起動時間を縮めるため、最初に dired が�
 
   (defun core-switches--activate ()
     "Activate the configured UI bundle and LSP backend.
-  Runs via `after-init-hook' so all modules are loaded before activation."
+  Runs via `after-init-hook'.  A backend whose module loads later is enabled
+  by `core-switches-register' when it registers."
+    (setq core-switches--activated t)
     (core-switches--activate-kind 'ui my:use-ui)
     (core-switches--activate-kind 'lsp my:use-lsp))
 
