@@ -1544,11 +1544,14 @@ git diff README.org   # 差分を確認してコミットする
   .PHONY: smoketest
   smoketest:
 	@echo "[smoketest] init を読み込んで動作を確かめる (約 40 秒かかる) ..."
-	@err=$$(mktemp); \
-  	  ROOT="$(ROOT)" $(EMACS_BATCH) -l "$(EARLY)" -l "$(INIT)" -l "$(ROOT)/scripts/smoketest.el" 2>"$$err"; rc=$$?; \
+	@err=$$(mktemp); out=$$(mktemp); \
+  	  ROOT="$(ROOT)" $(EMACS_BATCH) -l "$(EARLY)" -l "$(INIT)" -l "$(ROOT)/scripts/smoketest.el" >"$$out" 2>"$$err"; rc=$$?; \
+  	  cat "$$out"; \
   	  if [ $$rc -gt 1 ]; then echo "[smoketest] Emacs が異常終了しました (終了コード $${rc})。標準エラーの末尾:" >&2; \
   	    grep -v '$(EMACS_NOISE_RE)' "$$err" | tail -20 >&2; fi; \
-  	  rm -f "$$err"; exit $$rc
+  	  if [ $$rc -eq 0 ] && grep -Eq 'FAIL=[1-9]' "$$out"; then \
+  	    echo "[smoketest] FAIL が 1 件以上ありますが、Emacs の終了コードは 0 でした。失敗として扱います。" >&2; rc=1; fi; \
+  	  rm -f "$$err" "$$out"; exit $$rc
 
   # ---- cheatsheet : キーバインド一覧の SVG を、実際のキーマップから作る ---------------
   # init を読み込んだ Emacs でキーマップを読み、svg/emacs_keybindings_cheatsheet.svg を
@@ -2177,6 +2180,10 @@ make lint
 #+NAME: changelog
 #+begin_src text :tangle ChangeLog :comments no
 2026-12-06  YAMASHITA Takao  <tjy1965@gmail.com>
+
+	* README.org (Makefile: smoketest): smoketest が FAIL を出しても Emacs の終了コードが 0 になり、
+	make verify が「all checks passed」と表示する場合があった。出力に FAIL=1 以上があれば、
+	終了コードを 1 にして失敗として扱うようにした。終了コードが 0 になる原因は、まだ分かっていない。
 
 	* org/dev.org (dev-term): vterm を読んだ直後にも、パレットを適用するようにした。モジュールを読む時点では
 	vterm 本体が未ロードでフェイスが無く、適用が空振りしていた。テーマの切り替えか新しいフレームができるまで、
