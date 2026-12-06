@@ -1,0 +1,151 @@
+name: emacs-ci
+
+# macOS 上で Emacs（emacs-mirror/emacs の既定ブランチ）をビルドし、
+# この設定（README.org / org/*.org からの tangle 生成物）を検証する。
+# ビルドは ac1965/dotfiles の .local/bin/build-emacs-macos.sh に任せる。
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    # 毎週月曜 18:00 UTC（日本時間の火曜 03:00）。
+    - cron: "0 18 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-verify:
+    name: emacs (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        # ネイティブコンパイル（AOT）が重すぎるときの代替案（案）:
+        #   matrix に build_args を足し、ビルドの手順で matrix.build_args を
+        #   スクリプトの引数に渡す。行の例: { os: macos-26, build_args: "--no-native" }
+        #   その場合、キャッシュの key にも build_args を含めること
+        #   （含めないと、ネイティブ版と非ネイティブ版のキャッシュが混ざる）。
+        os:
+          - macos-26          # arm64
+          # - macos-26-intel  # x86_64。使うときはコメントを外す。
+
+    steps:
+      - name: Checkout this repository
+        uses: actions/checkout@v4
+
+      - name: Checkout dotfiles (build script)
+        uses: actions/checkout@v4
+        with:
+          repository: ac1965/dotfiles
+          path: dotfiles
+          # ref は固定しない（既定ブランチ）。
+          # 要確認: このリポジトリの作業ツリーに未追跡の dotfiles/ ができる。
+          # 作業ツリー全体を走査するツールがあれば影響する（lisp/ personal/ scripts/ だけを
+          # 見る make の検査には影響しない想定）。
+
+      - name: Get emacs-mirror/emacs HEAD
+        id: emacs-head
+        run: |
+          sha="$(git ls-remote https://github.com/emacs-mirror/emacs HEAD | cut -f1)"
+          test -n "$sha"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "emacs-mirror/emacs HEAD: $sha"
+
+      # ビルドスクリプトは、インストール済み Emacs の commit が clone 後の HEAD と
+      # 同じならビルドをスキップする。それを効かせるために、インストール先を
+      # キャッシュする。2 つは対で使われる（~/.local/bin/emacs は
+      # /Applications/Emacs.app を呼ぶラッパー）ので、片方だけ復元してはいけない。
+      #
+      # 要確認: /Applications への復元が権限エラーになる場合の代替案。
+      #   1. このステップの path から /Applications/Emacs.app を外し、~/.local だけをキャッシュする。
+      #   2. その場合、ラッパーが指す /Applications/Emacs.app が無いので、スクリプトは
+      #      「インストール済みの commit が不明」と判断してフルビルドする。
+      #      --force なしでの挙動（スキップされるか）を、ビルドのログで確かめる。
+      #      ログの "Installed commit:" と "Source HEAD:" の行を見る。
+      # 要確認: キャッシュはジョブが成功したときだけ保存される。
+      # 要確認: スクリプトは毎回 emacs-mirror/emacs を clone する（~/Projects 以下は
+      #   キャッシュしていない）。キャッシュが当たっても clone の時間はかかる。
+      - name: Cache Emacs install
+        id: emacs-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            /Applications/Emacs.app
+            ~/.local
+          key: emacs-${{ runner.arch }}-${{ steps.emacs-head.outputs.sha }}
+
+      - name: Build and install Emacs
+        run: zsh dotfiles/.local/bin/build-emacs-macos.sh
+
+      - name: Show installed Emacs
+        run: |
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/emacs" -Q --batch --eval '(message "emacs=%s repo=%s native-comp=%s" emacs-version emacs-repository-version (and (fboundp (quote native-comp-available-p)) (native-comp-available-p)))'
+
+      - name: Link ~/.emacs.d to the workspace
+        run: |
+          if [ -e "$HOME/.emacs.d" ] || [ -L "$HOME/.emacs.d" ]; then
+            rm -rf "$HOME/.emacs.d"
+          fi
+          ln -s "$GITHUB_WORKSPACE" "$HOME/.emacs.d"
+          ls -ld "$HOME/.emacs.d"
+
+      # この設定の Makefile、early-init.el、init.el、lisp/ はすべて tangle の生成物で、
+      # git には無い（README.org の「Clone and First Steps」）。
+      # そのため、最初の tangle は make ではなく生の Emacs バッチで行い、
+      # そのあと make reload で作り直す。
+      - name: Tangle
+        working-directory: ${{ github.workspace }}
+        run: |
+          export EMACS="$HOME/.local/bin/emacs"
+          "$EMACS" -Q --batch --eval '(require (quote ob-tangle))' \
+            --eval '(dolist (f (append (list "README.org") (directory-files "org" t "[.]org$"))) (org-babel-tangle-file f))'
+          make reload
+
+      - name: Lint
+        working-directory: ${{ github.workspace }}
+        run: |
+          export EMACS="$HOME/.local/bin/emacs"
+          make lint
+
+      # 要確認: 初回の起動は straight.el が外部パッケージを取得するので、長くかかり、
+      # ネットワークが要る。personal/ はユーザー・デバイス別（ac1965 向け）の設定で、
+      # CI 上でエラーになる可能性がある。
+      # 要確認: バッチでの init.el の読み込みは、-l を付けなくても Emacs 自身が
+      # ~/.emacs.d/init.el を読む。依頼どおり -l も付けたので、二重に読まれる。
+      # 要確認: init の途中のエラーが終了コードに出ない場合に備えて、ログも検査する。
+      - name: Start Emacs with init.el
+        run: |
+          set -o pipefail
+          "$HOME/.local/bin/emacs" --batch -l "$HOME/.emacs.d/init.el" \
+            --eval '(message "init ok")' 2>&1 | tee "$RUNNER_TEMP/init.log"
+          if grep -E "Error in init file|Error \(initialization\)" "$RUNNER_TEMP/init.log"; then
+            echo "init.el reported an error" >&2
+            exit 1
+          fi
+
+      # Makefile にあるテスト系のターゲット（make verify の中身のうち、
+      # lint 以外）。check-cheatsheet は、コミット済みの SVG と今のキーマップを比べるので、
+      # CI の環境差で落ちる可能性があり、ここには入れていない（要確認）。
+      - name: Byte-compile check
+        working-directory: ${{ github.workspace }}
+        run: |
+          export EMACS="$HOME/.local/bin/emacs"
+          make check-bytecomp
+
+      - name: Smoke test
+        working-directory: ${{ github.workspace }}
+        run: |
+          export EMACS="$HOME/.local/bin/emacs"
+          make smoketest
+
+      - name: Upload build logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs-${{ matrix.os }}
+          path: ~/.cache/build-emacs-macos/*.log
+          if-no-files-found: ignore
