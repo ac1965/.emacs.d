@@ -25,7 +25,7 @@ utils 層は、ほかのどの層にも属さない、道具や補助のコマ�
 | モジュール | 責務 |
 |------------|------|
 | =utils-buffers= | 保存の確認を伴う、バッファの kill |
-| =utils-edit= | 編集の小さなコマンド（再インデント、全体のコピー、行の連結） |
+| =utils-edit= | 編集の小さなコマンド（再インデント、全体のコピー、行の連結、複数ファイルの置換を差分で確認） |
 | =utils-dired= | Dired（dirvish）の =RET= と、シェルコマンドの dwim-shell-command への置き換え |
 | =utils-ime= | macOS の入力ソースを、必要な場面で英字に切り替え、戻す |
 | =utils-functions= | 設定の再読込、設定ファイルを開く、パスの表示、デバッグの切替 |
@@ -120,6 +120,18 @@ leader のマップは、 =ui-keymap= の処理（ depth 0 ）で作られるの
 | =my/indent-buffer= | バッファ全体を、 =indent-region= で再インデントする。読み取り専用のバッファでは、知らせるだけで何もしない |
 | =my/copy-whole-buffer= | バッファ全体を、 kill-ring にコピーする（ =Buffer copied.= と出す） |
 | =my/join-next-line= | 次の行を、今の行の末尾に連結する（ =join-line= ） |
+| =my/multi-file-replace-regexp-as-diff-with-glob= | ディレクトリと glob（例: =*.el= ）を指定し、その下のファイルを再帰的に集めて、正規表現の置換を差分として出す |
+| =my/dired-do-replace-regexp-as-diff= | dired でマークしたファイルとディレクトリ（中のファイルを再帰的に含む）に、正規表現の置換を差分として出す |
+| =utils-edit--expand-directories= | 上の 2 つが使う非公開の補助関数。ディレクトリを、中のファイルの一覧に展開する |
+
+上の 2 つの置換コマンドは、組み込みの =multi-file-replace-regexp-as-diff= を包みます。置換は、その場では
+ファイルに書き込まれません。結果は =*replace-diff*= バッファに差分として出るので、内容を確認してから、パッチとして適用できます。
+=multi-file-replace-regexp-as-diff= は Emacs 30.1 以降の組み込み関数です。それより古い Emacs では、コマンドを呼ぶと
+エラーで知らせます。
+
+取り込み元は、emacs-solo の
+[[https://github.com/LionyxML/emacs-solo/blob/main/lisp/emacs-solo-replace-as-diff.el][emacs-solo-replace-as-diff.el]]
+（GPL-3.0）です。当設定と同じライセンスです。
 
 #+begin_src emacs-lisp
   ;;; utils-edit.el --- テキスト編集の補助 -*- lexical-binding: t; -*-
@@ -139,7 +151,21 @@ leader のマップは、 =ui-keymap= の処理（ depth 0 ）で作られるの
   ;; - `my/indent-buffer': バッファ全体を再インデントする
   ;; - `my/copy-whole-buffer': バッファ全体を kill-ring にコピーする
   ;; - `my/join-next-line': 次の行を現在行に連結する
+  ;; - `my/multi-file-replace-regexp-as-diff-with-glob':
+  ;;   ディレクトリと glob で集めたファイルへ、置換を差分として出す
+  ;; - `my/dired-do-replace-regexp-as-diff':
+  ;;   dired でマークしたファイルとディレクトリへ、置換を差分として出す
+  ;;
+  ;; 置換の 2 コマンドは、Emacs 30.1 以降の組み込み関数
+  ;; `multi-file-replace-regexp-as-diff' を包む。結果は *replace-diff* に出るので、
+  ;; 確認してからパッチとして適用できる。
+  ;; 取り込み元: emacs-solo の emacs-solo-replace-as-diff.el
+  ;; (https://github.com/LionyxML/emacs-solo, GPL-3.0)
   ;;; Code:
+
+  (declare-function dired-get-marked-files "dired")
+  (declare-function dired-post-do-command "dired")
+  (declare-function multi-file-replace-regexp-as-diff "replace")
 
   (defun my/indent-buffer ()
     "Re-indent the entire buffer using `indent-region'.
@@ -159,6 +185,66 @@ leader のマップは、 =ui-keymap= の処理（ depth 0 ）で作られるの
     "Join the following line onto the end of the current line."
     (interactive)
     (join-line 1))
+
+  (defun utils-edit--expand-directories (items)
+    "Expand ITEMS into a list of regular files.
+A directory in ITEMS is replaced by all files under it, recursively.
+The directories themselves are not included."
+    (let (files)
+      (dolist (item items)
+        (cond
+         ((file-directory-p item)
+          (dolist (file (directory-files-recursively item ""))
+            (unless (file-directory-p file)
+              (push file files))))
+         ((file-regular-p item)
+          (push item files))))
+      (nreverse files)))
+
+  (defun my/multi-file-replace-regexp-as-diff-with-glob
+      (dir regexp to-string &optional delimited glob-pattern)
+    "Replace REGEXP with TO-STRING as a diff in files under DIR.
+Files are collected recursively from DIR and kept when their names match
+GLOB-PATTERN (for example \"*.el\"; the default is \"*\").
+DELIMITED, when non-nil, means replace only word-delimited matches.
+The result is shown in *replace-diff*; review it, then apply it as a patch.
+This needs `multi-file-replace-regexp-as-diff' (Emacs 30.1 or later)."
+    (interactive
+     (let ((dir (file-truename (read-directory-name "Directory: ")))
+           (common (query-replace-read-args
+                    (concat "Replace"
+                            (if current-prefix-arg " word" "")
+                            " regexp as diff in files")
+                    t t))
+           (glob-pattern (read-string "Glob pattern (e.g., *.el): " "*")))
+       (list dir (nth 0 common) (nth 1 common) (nth 2 common) glob-pattern)))
+    (if (not (fboundp 'multi-file-replace-regexp-as-diff))
+        (user-error "Needs Emacs 30.1 or later")
+      (let* ((glob (or glob-pattern "*"))
+             (files (directory-files-recursively
+                     dir (wildcard-to-regexp glob))))
+        (if files
+            (multi-file-replace-regexp-as-diff files regexp to-string delimited)
+          (message "No files found for glob pattern %s" glob)))))
+
+  (defun my/dired-do-replace-regexp-as-diff (from to &optional delimited)
+    "Replace regexp FROM with TO as a diff in the marked files and directories.
+A marked directory stands for all files under it, recursively.
+DELIMITED (prefix argument) means replace only word-delimited matches.
+The result is shown in *replace-diff*; review it, then apply it as a patch.
+This needs `multi-file-replace-regexp-as-diff' (Emacs 30.1 or later)."
+    (interactive
+     (let ((common (query-replace-read-args
+                    "Replace regexp as diff in marked files and directories"
+                    t t t)))
+       (list (nth 0 common) (nth 1 common) (nth 2 common))))
+    (if (not (fboundp 'multi-file-replace-regexp-as-diff))
+        (user-error "Needs Emacs 30.1 or later")
+      (dired-post-do-command)
+      (let ((files (utils-edit--expand-directories (dired-get-marked-files))))
+        (if files
+            (multi-file-replace-regexp-as-diff files from to delimited)
+          (message "No files found in the marked items")))))
 
   (provide 'utils-edit)
   ;;; utils-edit.el ends here
