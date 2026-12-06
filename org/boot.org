@@ -1113,6 +1113,24 @@ native-comp が走ります。
 
 [[file:../svg/02_condition_case.svg]]
 
+*アイドル遅延ロード（起動を速くする仕組み）*
+
+起動の途中で読み込むのは、 =my:modules-startup= に挙げたモジュール（基盤、フォント、テーマ、
+ウィンドウ、リーダーキー）だけです。残りの =my:modules= と =my:modules-extra= は、最初のフレームが
+出たあとの *アイドル時間* に、少しずつ読み込みます。1 回の作業は =my:modules-defer-slice= 秒までで、
+キーが押されたらすぐに中断します。 =my:modules-defer= を nil にすると、従来どおり起動中にすべて読みます。
+バッチ実行（ =make smoketest= など）は、常にすべてを一度に読みます。
+
+読み込みの順序は =my:modules= の並びのままです。変わるのは、いつ読むかだけです。
+
+起動後に読み込んだモジュールは、 =after-init-hook= 、 =emacs-startup-hook= 、 =window-setup-hook= に
+関数を足しても、そのフックはもう実行済みです。そこで =modules--require-and-replay= が、
+モジュールの読み込み直後に、足された関数を自分で呼びます（フックの順序は変えません）。
+ただし呼ぶのは、そのモジュールが足した関数だけです。
+
+=my:modules-startup= は =my:modules= の部分集合で、並びも同じにします。すぐに見えてしまう設定
+（フォント、テーマ）を後回しにすると、画面がちらつくので、そのようなモジュールはここに足します。
+
 *ロード計測と診断*
 
 =my:modules-verbose= が非 nil のとき、各モジュールのロード時間がミリ秒単位で報告されます。
@@ -1155,6 +1173,36 @@ native-comp が走ります。
   (defcustom my:modules-extra nil
     "List of extra module features to append after `my:modules`."
     :type '(repeat symbol)
+    :group 'my:modules)
+
+  (defcustom my:modules-startup
+    '(core-policy core-gc core-persistence core-runtime core-switches
+      core-custom core-native
+      ui-font ui-theme-variant ui-theme ui-window ui-keys)
+    "Modules loaded before the first frame is shown, in `my:modules' order.
+  Every other module is loaded after startup, a little at a time, while
+  Emacs is idle (see `my:modules-defer').  Put a module here when leaving
+  it out would be visible at once, such as the font, the theme or the
+  leader keys."
+    :type '(repeat symbol)
+    :group 'my:modules)
+
+  (defcustom my:modules-defer t
+    "If non-nil, load the modules outside `my:modules-startup' when idle.
+  If nil, every module is loaded during startup.  A batch run always loads
+  every module at once."
+    :type 'boolean
+    :group 'my:modules)
+
+  (defcustom my:modules-defer-delay 0.1
+    "Idle seconds to wait before each slice of deferred loading."
+    :type 'number
+    :group 'my:modules)
+
+  (defcustom my:modules-defer-slice 0.05
+    "Longest time in seconds one slice of deferred loading may run.
+  A slice also stops at once when a key is pressed."
+    :type 'number
     :group 'my:modules)
 
   (defconst my:modules
@@ -1376,40 +1424,128 @@ native-comp が走ります。
   (add-hook 'emacs-startup-hook (lambda () (modules--record-phase "emacs-startup-hook 完了")) 100)
   (add-hook 'window-setup-hook (lambda () (modules--record-phase "window-setup-hook 完了")) 100)
 
-  (defun my/modules-load ()
-    "Load all modules defined by `my:modules`, respecting options."
-    (let* ((all (append my:modules my:modules-extra))
-           (final (seq-remove (lambda (m) (not (modules--should-load-p m))) all))
-           (skipped (seq-remove (lambda (m) (memq m final)) all))
-           (ok 0) (ng 0)
-           (failed '())
-           (t0 (and my:modules-verbose (current-time))))
-      (setq my:modules-load-times nil)
-      (dolist (mod final)
-        (let ((m0 (current-time)) elapsed)
-          (if (modules--require-safe mod)
-              (setq ok (1+ ok))
-            (setq ng (1+ ng))
-            (push mod failed))
-          (setq elapsed (float-time (time-subtract (current-time) m0)))
-          (push (cons mod elapsed) my:modules-load-times)
-          (when my:modules-verbose
-            (message "[modules] %-24s %s" mod (modules--format-seconds elapsed)))))
-      (setq my:modules-load-times (nreverse my:modules-load-times))
-      (when my:modules-verbose
-        (message "[modules] loaded=%d skipped=%d failed=%d total=%s"
-                 ok (length skipped) ng
-                 (modules--format-seconds
-                  (float-time (time-subtract (current-time) t0))))
-        (when skipped
-          (message "[modules] skipped (%d): %s"
-                   (length skipped)
-                   (mapconcat #'symbol-name (nreverse skipped) " ")))
-        (when failed
-          (message "[modules] failed  (%d): %s"
-                   (length failed)
-                   (mapconcat #'symbol-name (nreverse failed) " "))))
+  (defvar modules--ran-hooks nil
+    "Startup hooks that have finished running, newest first.")
+
+  (dolist (hook '(after-init-hook emacs-startup-hook window-setup-hook))
+    (let ((hook hook))
+      (add-hook hook (lambda () (push hook modules--ran-hooks)) 100)))
+
+  (defvar modules--queue nil
+    "Modules still waiting for idle-time loading, in load order.")
+  (defvar modules--failed nil "Modules that failed to load, newest first.")
+  (defvar modules--loaded 0 "Number of modules loaded so far.")
+  (defvar modules--skipped nil "Modules left out by `my:modules-skip'.")
+
+  (defun modules--require-and-replay (feature)
+    "Require FEATURE and run the startup hook functions it added late.
+  A module loaded after a startup hook has run (idle-time loading) adds
+  its functions too late for Emacs to call them.  Call those functions
+  here, in hook order, so the module behaves as if loaded during startup.
+  Return non-nil when FEATURE loaded."
+    (let* ((hooks (seq-filter (lambda (h) (memq h modules--ran-hooks))
+                              '(after-init-hook emacs-startup-hook
+                                window-setup-hook)))
+           (before (mapcar (lambda (h) (cons h (ensure-list (default-value h))))
+                           hooks))
+           (ok (modules--require-safe feature)))
+      (dolist (hook hooks)
+        (dolist (fn (seq-remove
+                     (lambda (f) (member f (cdr (assq hook before))))
+                     (ensure-list (default-value hook))))
+          (condition-case err
+              (funcall fn)
+            (error (message "[modules] %s: late %s function failed: %s"
+                            feature hook (error-message-string err))))))
       ok))
+
+  (defun modules--load-one (mod)
+    "Load MOD, record its time in `my:modules-load-times', and count it."
+    (let* ((m0 (current-time))
+           (ok (modules--require-and-replay mod))
+           (elapsed (float-time (time-subtract (current-time) m0))))
+      (setq my:modules-load-times
+            (append my:modules-load-times (list (cons mod elapsed))))
+      (if ok
+          (setq modules--loaded (1+ modules--loaded))
+        (push mod modules--failed))
+      (when my:modules-verbose
+        (message "[modules] %-24s %s" mod (modules--format-seconds elapsed)))
+      ok))
+
+  (defun modules--summary ()
+    "Report how many modules loaded, and the time they took in all."
+    (when my:modules-verbose
+      (message "[modules] loaded=%d skipped=%d failed=%d total=%s"
+               modules--loaded (length modules--skipped)
+               (length modules--failed)
+               (modules--format-seconds
+                (apply #'+ (mapcar #'cdr my:modules-load-times))))
+      (when modules--skipped
+        (message "[modules] skipped (%d): %s"
+                 (length modules--skipped)
+                 (mapconcat #'symbol-name modules--skipped " ")))
+      (when modules--failed
+        (message "[modules] failed  (%d): %s"
+                 (length modules--failed)
+                 (mapconcat #'symbol-name (reverse modules--failed) " ")))))
+
+  (defun modules--finish-deferred ()
+    "Record that idle-time loading is complete and report it."
+    (modules--record-phase "遅延ロード完了")
+    (modules--summary))
+
+  (defun modules--run-slice ()
+    "Load queued modules until the slice time is up or a key is pressed.
+  When modules remain, wait for Emacs to be idle again before the next slice."
+    (when modules--queue
+      (let ((deadline (+ (float-time) my:modules-defer-slice))
+            (inhibit-message t)
+            done)
+        (while (not done)
+          (modules--load-one (pop modules--queue))
+          (setq done (or (null modules--queue)
+                         (> (float-time) deadline)
+                         (input-pending-p))))
+        (if modules--queue
+            (run-with-idle-timer my:modules-defer-delay nil #'modules--run-slice)
+          (modules--finish-deferred)))))
+
+  (defun modules--schedule-deferred ()
+    "Start idle-time loading of the queued modules."
+    (when modules--queue
+      (run-with-idle-timer my:modules-defer-delay nil #'modules--run-slice)))
+
+  (defun my/modules-load-deferred-now ()
+    "Load every module still waiting for idle time, right now."
+    (interactive)
+    (when modules--queue
+      (let ((inhibit-message t))
+        (while modules--queue
+          (modules--load-one (pop modules--queue)))
+        (modules--finish-deferred))))
+
+  (defun my/modules-load ()
+    "Load the modules in `my:modules' and `my:modules-extra'.
+  When `my:modules-defer' is non-nil and Emacs is not in batch mode, load
+  only `my:modules-startup' now and queue the rest for idle time."
+    (let* ((all (append my:modules my:modules-extra))
+           (final (seq-filter #'modules--should-load-p all))
+           (now (if (and my:modules-defer (not noninteractive))
+                    (seq-filter (lambda (m) (memq m my:modules-startup)) final)
+                  final)))
+      (setq my:modules-load-times nil
+            modules--failed nil
+            modules--loaded 0
+            modules--skipped (seq-remove (lambda (m) (memq m final)) all)
+            modules--queue (seq-remove (lambda (m) (memq m now)) final))
+      (mapc #'modules--load-one now)
+      (modules--summary)
+      (when modules--queue
+        (if (memq 'window-setup-hook modules--ran-hooks)
+            (modules--schedule-deferred)
+          (add-hook 'window-setup-hook #'modules--schedule-deferred 101)))
+      modules--loaded))
 
   (my/modules-load)
 

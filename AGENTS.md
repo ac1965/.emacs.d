@@ -67,6 +67,10 @@ Installation 節の `# build-info:begin` と `# build-info:end` の間は
 ロード順: `early-init → core → features（ui → auth → completion → orgx → vcs → dev → utils）→ personal`。
 
 - ロードは決定的で、`lisp/modules.el` の `my:modules` が駆動する。依存の自動探索はしない。
+- 起動中に同期で読むのは `my:modules-startup`（`my:modules` の部分集合）だけ。残りはフレームが出たあとの
+  アイドル時間に、`my:modules` の順で少しずつ読む（`my:modules-defer` が nil なら従来どおり、バッチは常に一括）。
+  後から読んだモジュールが `after-init-hook` などに足した関数は、`modules--require-and-replay` が読み込み直後に呼ぶ。
+  すぐ目に見える設定（フォント、テーマ）は `my:modules-startup` に足す。
 - 任意の拡張は `my:modules-extra`（`personal/user.el` で設定）。
 - `core` は `features` を `require` しない。`features` は `my:modules` で後ろにあるモジュールを `require`
   しない。`make check-modules` が検査する。
