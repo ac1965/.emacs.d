@@ -620,6 +620,15 @@ extra は起動中ではなく、最初のフレームが出たあとのアイ�
 :pre-setq → :custom → :bind → :hook → :init → :config
 #+end_example
 
+*パッケージのバージョン固定*
+
+全パッケージの commit は、 =versions/default.el= （straight.el の lockfile）に記録して git で管理します。
+更新したあとで動作を確かめてから記録するので、別のマシンや、キャッシュを消した後でも、同じ版で作り直せます。
+固定した commit を取り出すには、clone に履歴が要るため、clone の深さは =full= にしています。
+
+- 更新: =straight-pull-all= → =make compile= → =make verify= → =make freeze= → コミット
+- 作り直し: =make reload= → =make thaw= → =make compile=
+
 ** Tangle
 :PROPERTIES:
 :CUSTOM_ID: tangling
@@ -1125,7 +1134,7 @@ git diff README.org   # 差分を確認してコミットする
   # git が追跡するのは少数のファイルだけで、残りは tangle の生成物として .gitignore される。
   # `git add .` の代わりに使う。TRACKED の外のファイルの追加・変更がステージ済みなら中止する
   # （削除は、名前変更の旧パスを含むので見ない）。追跡するファイルが増えたら TRACKED に足す。
-  TRACKED := README.org org AGENTS.md demo.png puppeteer-config.json .gitignore svg
+  TRACKED := README.org org AGENTS.md demo.png puppeteer-config.json .gitignore svg versions
 
   .PHONY: stage
   stage:
@@ -1177,6 +1186,8 @@ git diff README.org   # 差分を確認してコミットする
 	@echo "  make auto-refactor            # Claude Code に警告を無人で直させ、ブランチに残す（マージ・push はしない）"
 	@echo "  make check-docs               # README.org と AGENTS.md の数・名前を実コードと照合"
 	@echo "  make compile                  # lisp/ などを byte-compile と native-compile する（起動が約 0.1 秒速くなる。reload のあとに実行）"
+	@echo "  make freeze                   # パッケージの commit を versions/default.el に書き出す（更新して確かめたあとに実行）"
+	@echo "  make thaw                     # versions/default.el の commit にパッケージを戻す（作り直したあとに実行）"
 	@echo "  make bench-startup            # 起動時間を測り、基準と比べる（BENCH_ARGS=\"--runs 8 --save\" で基準を保存）"
 	@echo "  make clean-orphans            # 上の生成物を削除（reload の最後の段で自動実行）"
 	@echo "  make stats                    # 層ごとのファイル数・行数・コメント率を表示"
@@ -1443,6 +1454,31 @@ git diff README.org   # 差分を確認してコミットする
   	    --eval "(let ((dirs (seq-filter #'file-directory-p (list \"$(LISPDIR)\" \"$(PERSONALDIR)\" \"$(USERLISPDIR)\")))) (dolist (d dirs) (byte-recompile-directory d 0)) (when (and (fboundp 'native-comp-available-p) (native-comp-available-p)) (native-compile-async dirs 'recursively)))" \
   	    --eval "(when (fboundp 'comp--async-runnings) (while (or (bound-and-true-p comp-files-queue) (> (comp--async-runnings) 0)) (accept-process-output nil 0.5)))" \
   	    --eval "(message \"[compile] done\")"; rc=$$?; \
+  	  for f in "$$cache"/build-*-cache.el.bak; do [ -f "$$f" ] && mv "$$f" "$${f%.bak}"; done; exit $$rc
+
+  # ---- freeze / thaw : パッケージのバージョンを固定する ------------------------------------------
+  # straight.el の lockfile（versions/default.el、git で管理）に、全パッケージの commit を記録する。
+  # freeze: 今の commit を書き出す。thaw: 記録した commit に戻す（clone の深さが full なので古い commit も取れる）。
+  # init を読み込むバッチ Emacs は straight のキャッシュを書き換えるため、compile と同じく .bak へ退避して戻す。
+  # freeze は force（t）で呼ぶ。引数なしだと、全 clone が push 済みかを確かめ、確かめられないとバッチでは
+  # プロンプトを出せずに失敗する（この設定の clone は読み取り専用で、push しない）。
+  # 更新の流れ: straight-pull-all → make compile → make verify → make freeze → コミット。
+  # 作り直しの流れ: make reload → make thaw → make compile。
+  .PHONY: freeze thaw
+  freeze:
+	@mkdir -p "$(ROOT)/versions"
+	@echo "[freeze] パッケージの commit を versions/default.el に書き出す"
+	@cache="$${XDG_CACHE_HOME:-$$HOME/.cache}/emacs/straight"; \
+  	  for f in "$$cache"/build-*-cache.el; do [ -f "$$f" ] && cp "$$f" "$$f.bak"; done; \
+  	  $(EMACS_BATCH) -l "$(EARLY)" -l "$(INIT)" --eval "(straight-freeze-versions t)"; rc=$$?; \
+  	  for f in "$$cache"/build-*-cache.el.bak; do [ -f "$$f" ] && mv "$$f" "$${f%.bak}"; done; exit $$rc
+
+  thaw:
+	@test -f "$(ROOT)/versions/default.el" || { echo "[thaw] versions/default.el がありません。先に make freeze"; exit 1; }
+	@echo "[thaw] versions/default.el の commit にパッケージを戻す"
+	@cache="$${XDG_CACHE_HOME:-$$HOME/.cache}/emacs/straight"; \
+  	  for f in "$$cache"/build-*-cache.el; do [ -f "$$f" ] && cp "$$f" "$$f.bak"; done; \
+  	  $(EMACS_BATCH) -l "$(EARLY)" -l "$(INIT)" --eval "(straight-thaw-versions)"; rc=$$?; \
   	  for f in "$$cache"/build-*-cache.el.bak; do [ -f "$$f" ] && mv "$$f" "$${f%.bak}"; done; exit $$rc
 
   # ---- smoketest-daemon : デーモンモードのスモークテスト --------------------------------------
@@ -2036,6 +2072,10 @@ digraph personal_override_contract {
 #+NAME: changelog
 #+begin_src text :tangle ChangeLog :comments no
 2026-12-06  YAMASHITA Takao  <tjy1965@gmail.com>
+
+	* README.org (Makefile: freeze, thaw, TRACKED), org/boot.org (early-init.el), AGENTS.md: パッケージの
+	バージョンを固定する仕組みを足した。lockfile は versions/default.el で、make freeze が書き出し、
+	make thaw が戻す。固定した commit を取り出せるよう、straight の clone の深さを full にした。
 
 	* org/dev.org (dev-lsp-eglot), org/core.org (core-native), AGENTS.md: 今日の変更に、散文とコメントを合わせた。
 	consult-eglot の依存を同梱版に固定していること、非同期 native-compile の設定（バッテリー駆動中の停止、

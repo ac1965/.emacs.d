@@ -170,6 +170,8 @@ YYYY-MM-DD  氏名  <メールアドレス>
 |---|---|
 | `make reload` | `clean` + `tangle` + `check-cookies` + `clean-orphans`。単独の `tangle` より推奨 |
 | `make compile` | `lisp/`・`personal/`・`user-lisp/` を byte-compile と native-compile する（起動が約 0.1 秒速くなる）。`reload` が `*.elc` を消すので、そのあとに実行する |
+| `make freeze` | 全パッケージの commit を `versions/default.el` に書き出す。更新して `make verify` を通したあとに実行し、コミットする |
+| `make thaw` | `versions/default.el` の commit にパッケージを戻す。キャッシュを消して作り直したときに実行する（clone は full なので古い commit も取れる） |
 | `make lint` | `check-tangle`、`check-emphasis`、`check-cookies`、`check-fboundp-guards`、`check-modules`、`check-orphans`、`check-docs`、`checkdoc` |
 | `make check-bytecomp` | 全 `.el` をバイトコンパイルし、警告があれば失敗する（約 40 秒） |
 | `make smoketest` | 起動、主要なキー、各層の状態を一時ファイルで確かめる（約 40 秒） |
@@ -183,6 +185,8 @@ YYYY-MM-DD  氏名  <メールアドレス>
 そのほか、`make bench-startup`、`make stats`、`make auto-refactor` などは README の `* Makefile` を見る。
 
 標準の流れ: Org 文書を編集 → `make reload` → `make compile` → `make lint` → Emacs を再起動（デーモンは再起動）。
+パッケージの更新: `straight-pull-all` → `make compile` → `make verify` → `make freeze` → コミット。
+キャッシュを消した作り直し: `make reload` → `make thaw` → `make compile`。
 `.elc` が無いと、自前のモジュールは毎回ソースを解釈実行し、JIT も働かない。電池駆動だと、設定（`core-native`）が
 非同期の native-compile を止めるので、`make compile` で先に作る。
 
