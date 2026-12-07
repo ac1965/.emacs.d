@@ -69,6 +69,7 @@ ui 層のモジュールの名前を知りません。名前を知る =ui-bundle
 |------|------|------|
 | =ui-font-default= | =nil= | 等幅のフォントのファミリ。 =nil= なら OS ごとの既定 |
 | =ui-font-variable-pitch= | =nil= | 可変ピッチのフォント。 =nil= なら等幅のフォントと同じ |
+| =ui-font-japanese= | =nil= | 日本語（かな、漢字、CJK の記号）のフォント。等幅のバッファでも使う。 =nil= なら OS が選んだフォールバック（macOS では =Hiragino Sans= ） |
 | =ui-font-emoji= | =nil= | 絵文字のフォント。 =nil= なら OS ごとの既定 |
 | =ui-font-size= | 18 | サイズ（ポイント） |
 
@@ -78,7 +79,7 @@ OS ごとの既定は、macOS が =Menlo= と =Apple Color Emoji= 、Linux が =
 *コマンド*
 
 - =ui-font-show-current= — 今の既定のフォントとサイズを、エコーエリアに出します。
-- =ui-font-describe= — 等幅、可変ピッチ、絵文字のフォントを、まとめて表示します（グラフィカルなフレームだけ）。
+- =ui-font-describe= — 等幅、可変ピッチ、日本語、絵文字のフォントを、まとめて表示します（グラフィカルなフレームだけ）。
 
 *適用のしかた*
 
@@ -133,6 +134,12 @@ OS ごとの既定は、macOS が =Menlo= と =Apple Color Emoji= 、Linux が =
     :type '(choice (const :tag "Auto" nil) (string :tag "Font family"))
     :group 'ui-font)
 
+  (defcustom ui-font-japanese nil
+    "Font family for Japanese text (kana, kanji and CJK symbols).
+  If nil, the system chooses the fallback font."
+    :type '(choice (const :tag "Auto" nil) (string :tag "Font family"))
+    :group 'ui-font)
+
   (defcustom ui-font-size 18
     "Default font size in points."
     :type 'integer :group 'ui-font)
@@ -162,7 +169,12 @@ OS ごとの既定は、macOS が =Menlo= と =Apple Color Emoji= 、Linux が =
                                       ui-font-default
                                       (ui-font--system-default)))
       (set-fontset-font t 'emoji
-                        (font-spec :family (or ui-font-emoji (ui-font--system-emoji))))))
+                        (font-spec :family (or ui-font-emoji (ui-font--system-emoji))))
+      ;; 日本語は、等幅のバッファでも指定したフォントで描く。指定が無ければ、OS が選んだ
+      ;; フォールバック（macOS では Hiragino Sans）のままにする。
+      (when ui-font-japanese
+        (dolist (script '(han kana cjk-misc))
+          (set-fontset-font t script (font-spec :family ui-font-japanese))))))
 
   ;;;###autoload
   (defun ui-font-show-current ()
@@ -187,9 +199,10 @@ OS ごとの既定は、macOS が =Menlo= と =Apple Color Emoji= 、Linux が =
            ;; エントリではなくフォントの利用可否を問い合わせるため、macOS では nil を
            ;; 返し「unknown」と報告されてしまう。
            (emoji-family    (or ui-font-emoji (ui-font--system-emoji))))
-      (message "Fonts applied:\n  Default        : %s (%.1f pt)\n  Variable-pitch : %s\n  Emoji          : %s"
+      (message "Fonts applied:\n  Default        : %s (%.1f pt)\n  Variable-pitch : %s\n  Japanese       : %s\n  Emoji          : %s"
                default-family (/ default-height 10.0)
-               variable-family emoji-family)))
+               variable-family (or ui-font-japanese "(system fallback)")
+               emoji-family)))
 
   ;; 無名 lambda を名前付き defun に抽出した。
   ;; 理由: デーモン分岐が after-make-frame-functions に無名関数を登録していたため、
@@ -211,6 +224,9 @@ OS ごとの既定は、macOS が =Menlo= と =Apple Color Emoji= 、Linux が =
   (leaf ligature
     :straight (ligature :type git :host github :repo "mickeynp/ligature.el")
     :require nil)
+
+  (declare-function ligature-set-ligatures "ligature")
+  (declare-function global-ligature-mode "ligature")
 
   (defvar ui-font--ligature-activated-p nil
     "Non-nil once ligature has been configured and enabled.")

@@ -1088,6 +1088,25 @@ ASCII のソース ID は =utils-ime-ascii-source= で変更できます。既�
 - 開いているバッファ（名前、メジャーモード、ファイル）
 - =*Messages*= 、 =*Warnings*= 、 =*Backtrace*= の末尾（あるものだけ）
 - デーモンのログ =log/emacs-daemon.err.log= の末尾
+- 前の Emacs が終了した理由（ =log/kill-emacs.log= の末尾）
+
+*終了の理由の記録*
+
+Emacs が終了するたびに、その状況を =log/kill-emacs.log= に追記します（100 KiB を超えたら消して作り直す）。
+launchd のデーモンは、 =kill-emacs= で正常終了（exit 0）すると、自動では再起動しません。止まった原因を
+あとから調べられるよう、終了の直前に次を残します。
+
+- 直近のキー操作とコマンド（25 個）、 =last-command= 、 =this-command= 、フレームの種類、 =confirm-kill-emacs=
+- =kill-emacs= が Lisp から呼ばれたか。Lisp から呼ばれたときは、引数とバックトレースも残す
+  （ =M-SPC q q= 、 =s-q= 、 =emacsclient -e '(kill-emacs)'= など）。
+  呼ばれていないときは、C から終了を頼まれている。 =SIGTERM= などのシグナルか、macOS の Quit
+  （ =Cmd-Q= 、Dock、メニュー）である。
+
+=SIGTERM= でも =kill-emacs-hook= は走るので、 =launchctl kickstart -k= や =kill= で止めたときも記録が残ります。
+シグナルか Quit かは、記録だけでは区別できません。 =launchctl print gui/$(id -u)/com.ac1965.emacs-daemon= の
+=last exit code= を見ます。 =15= ならシグナルで、launchd が自動で再起動します。 =0= なら Lisp からの終了か Quit で、
+再起動しません。 =s-w= （ =delete-frame= ）は、フレームを閉じるだけで、デーモンは終了しません（実測）。
+バッチの Emacs は、履歴を汚すので記録しません。
 
 キー操作は加工せずに載せます。パスワードの入力中に打ったキーも含まれうるので、
 貼る前に中身を読んでください。 =*Backtrace*= などは、閉じると取れません。
@@ -1129,8 +1148,11 @@ ASCII のソース ID は =utils-ime-ascii-source= で変更できます。既�
   ;;   端末フレーム（`my/smoketest-terminal'）、GUI のフレーム（`my/smoketest-gui'）を確かめ、
   ;;   結果を *Smoketest* バッファに出す
   ;; - `my/report-issue' (M-SPC h r): 不具合の調査に要る情報（環境、直近のキー操作とコマンド、
-  ;;   バッファ、*Messages* などの末尾、デーモンのログの末尾）を *Issue Report* に集め、
-  ;;   キルリングにもコピーする
+  ;;   バッファ、*Messages* などの末尾、デーモンのログの末尾、前の Emacs が終了した理由）を
+  ;;   *Issue Report* に集め、キルリングにもコピーする
+  ;; - Emacs が終了するたびに、その状況（直近のキー操作、Lisp から呼ばれたか、バックトレース）を
+  ;;   log/kill-emacs.log に追記する（バッチの Emacs は記録しない）。デーモンが予期せず正常終了
+  ;;   （exit 0）したときの原因を調べるため
   ;;; Code:
 
   (eval-when-compile (require 'subr-x))
@@ -1527,9 +1549,10 @@ nothing can be typed into a file the child happens to restore."
           (insert-file-contents file nil (max 0 (- size 16384)) size)
           (utils-diagnostics--tail-of-current-buffer n)))))
 
-  (defun utils-diagnostics--format-keys ()
+  (defun utils-diagnostics--format-keys (&optional n)
     "Return the recent keys and the commands they ran, as lines of text.
-  A command is written as <name>; a key as `key-description' shows it."
+  A command is written as <name>; a key as `key-description' shows it.
+  With N, only the last N entries are returned."
     (mapconcat
      (lambda (chunk)
        (mapconcat
@@ -1538,8 +1561,63 @@ nothing can be typed into a file the child happens to restore."
               (format "<%s>" (cdr e))
             (key-description (vector e))))
         chunk " "))
-     (seq-partition (append (recent-keys t) nil) 12)
+     (seq-partition (let ((keys (append (recent-keys t) nil)))
+                      (if n (last keys n) keys))
+                    12)
      "\n"))
+
+  ;; ── Emacs が終了した理由の記録 ────────────────────────────────────────────────
+
+  (defun utils-diagnostics--kill-log-file ()
+    "Return the file that records why this Emacs exited, or nil."
+    (and (bound-and-true-p no-littering-var-directory)
+         (expand-file-name "log/kill-emacs.log" no-littering-var-directory)))
+
+  (defvar utils-diagnostics--kill-call nil
+    "Arguments and backtrace of the last Lisp call to `kill-emacs'.
+  It stays nil when Emacs is told to quit from C, such as by a signal like
+  SIGTERM or by a macOS Quit event, because that path does not go through
+  the Lisp function.")
+
+  (defun utils-diagnostics--note-kill-call (&rest args)
+    "Remember ARGS and the backtrace of a Lisp call to `kill-emacs'."
+    (setq utils-diagnostics--kill-call
+          (list args (with-output-to-string (backtrace)))))
+
+  (defun utils-diagnostics--log-kill ()
+    "Append why this Emacs is exiting to the kill log.
+  Runs on `kill-emacs-hook'.  The log is deleted once it passes 100 KiB."
+    (when-let* ((file (utils-diagnostics--kill-log-file)))
+      (ignore-errors
+        (make-directory (file-name-directory file) t)
+        (when (> (or (file-attribute-size (file-attributes file)) 0) 102400)
+          (delete-file file))
+        (write-region
+         (format (concat "=== %s  pid %d  uptime %s\n"
+                         "last-command: %S  this-command: %S  last-input-event: %S\n"
+                         "frames: %S  server clients: %d  confirm-kill-emacs: %S\n"
+                         "kill-emacs called from Lisp: %s\n"
+                         "recent keys and commands (last 25):\n%s\n%s\n")
+                 (format-time-string "%F %T") (emacs-pid) (emacs-uptime)
+                 last-command this-command last-input-event
+                 (mapcar #'framep (frame-list))
+                 (length (bound-and-true-p server-clients))
+                 (bound-and-true-p confirm-kill-emacs)
+                 (if utils-diagnostics--kill-call
+                     "yes"
+                   "no (from C: a signal such as SIGTERM, or a macOS Quit event)")
+                 (utils-diagnostics--format-keys 25)
+                 (if utils-diagnostics--kill-call
+                     (format "args: %S\nbacktrace:\n%s"
+                             (car utils-diagnostics--kill-call)
+                             (cadr utils-diagnostics--kill-call))
+                   ""))
+         nil file 'append 'silent))))
+
+  ;; バッチの Emacs（make compile、smoketest など）は、実際の履歴を汚すので記録しない。
+  (unless noninteractive
+    (advice-add 'kill-emacs :before #'utils-diagnostics--note-kill-call)
+    (add-hook 'kill-emacs-hook #'utils-diagnostics--log-kill -90))
 
   (defun utils-diagnostics--section (title body)
     "Return a report section named TITLE holding BODY (\"(none)\" if empty)."
@@ -1561,8 +1639,9 @@ nothing can be typed into a file the child happens to restore."
   (defun my/report-issue ()
     "Collect what is needed to investigate a problem into *Issue Report*.
   The report holds the environment, the recent keys and commands, the buffers,
-  the tail of *Messages*, *Warnings* and *Backtrace*, and the tail of the
-  daemon log.  It is also copied to the kill ring, ready to paste.
+  the tail of *Messages*, *Warnings* and *Backtrace*, the tail of the daemon
+  log, and why the previous Emacs exited.  It is also copied to the kill ring,
+  ready to paste.
   The recent keys are included as they are, so they may contain what was
   typed into a password prompt.  Read the report before sharing it."
     (interactive)
@@ -1606,7 +1685,12 @@ nothing can be typed into a file the child happens to restore."
              (utils-diagnostics--section
               (format "Daemon log (tail): %s" (or log "unknown"))
               (and log (utils-diagnostics--file-tail
-                        log utils-diagnostics--report-log-lines))))))
+                        log utils-diagnostics--report-log-lines)))
+             (utils-diagnostics--section
+              "Why Emacs last exited (kill-emacs.log tail)"
+              (when-let* ((file (utils-diagnostics--kill-log-file)))
+                (utils-diagnostics--file-tail
+                 file utils-diagnostics--report-log-lines))))))
       (kill-new text)
       (with-current-buffer (get-buffer-create "*Issue Report*")
         (let ((inhibit-read-only t))
