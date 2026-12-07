@@ -1541,11 +1541,14 @@ git diff README.org   # 差分を確認してコミットする
   # バッチの Emacs は straight のビルドキャッシュを書き直して GUI 起動を壊しうるため、
   # 本体が開始時に退避し、終了時に元へ戻す。
   # 本体は scripts/smoketest.el（org/tools.org の Appendix: smoketest.el を参照）。
+  # Emacs（開発版）が、子プロセスの終了を待つ箇所で戻らなくなったことが一度ある。そのときに verify が
+  # 止まり続けないよう、SMOKETEST_TIMEOUT 秒（既定 300）で打ち切って失敗にする（perl の監視役が kill する。Emacs は SIGALRM を自分で処理するので、alarm だけでは止まらない）。
+  SMOKETEST_TIMEOUT ?= 300
   .PHONY: smoketest
   smoketest:
 	@echo "[smoketest] init を読み込んで動作を確かめる (約 40 秒かかる) ..."
 	@err=$$(mktemp); out=$$(mktemp); \
-  	  ROOT="$(ROOT)" $(EMACS_BATCH) -l "$(EARLY)" -l "$(INIT)" -l "$(ROOT)/scripts/smoketest.el" >"$$out" 2>"$$err"; rc=$$?; \
+  	  ROOT="$(ROOT)" perl -e '$$t = shift; $$p = fork; exec @ARGV unless $$p; $$SIG{ALRM} = sub { kill 9, $$p; waitpid $$p, 0; exit 124 }; alarm $$t; waitpid $$p, 0; exit $$? >> 8' $(SMOKETEST_TIMEOUT) $(EMACS_BATCH) -l "$(EARLY)" -l "$(INIT)" -l "$(ROOT)/scripts/smoketest.el" >"$$out" 2>"$$err"; rc=$$?; \
   	  cat "$$out"; \
   	  if [ $$rc -gt 1 ]; then echo "[smoketest] Emacs が異常終了しました (終了コード $${rc})。標準エラーの末尾:" >&2; \
   	    grep -v '$(EMACS_NOISE_RE)' "$$err" | tail -20 >&2; fi; \
@@ -2182,6 +2185,9 @@ make lint
 #+NAME: changelog
 #+begin_src text :tangle ChangeLog :comments no
 2026-12-07  YAMASHITA Takao  <tjy1965@gmail.com>
+
+	* README.org (Makefile の smoketest): SMOKETEST_TIMEOUT 秒（既定 300）で Emacs を打ち切り、失敗にする。Emacs の開発版が、
+	子プロセスの終了を待つ箇所で戻らなくなったことが一度あり、再現はしていない。そのとき verify が止まり続けないようにする。
 
 	* org/boot.org (bootstrap): straight.el の最初の clone から、--depth 1 と --branch develop を外した。浅く develop だけを
 	取ると origin/main が無く、キャッシュを消したあとの make thaw が「git branch --track main origin/main」で止まった。
