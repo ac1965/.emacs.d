@@ -13,8 +13,8 @@
 :CUSTOM_ID: tools-overview
 :END:
 
-この文書は、設定そのものではなく、設定を検証・撮影・保守する補助スクリプトの正本です。
-=README.org= から分離しました。設定の動作に関わる source block は =org/<層>.org= にあります。
+この文書は、設定そのものではなく、設定を検証・撮影・保守する補助スクリプトを管理しています。
+=README.org= から分けました。設定の動きにかかわる source block は =org/<層>.org= にあります。
 
 - =scripts/check_emphasis.py= 、 =scripts/check_fboundp_guards.py= 、 =scripts/reload.py=
 - =scripts/claude_org_roam_export.py= 、 =scripts/update_build_info.py=
@@ -23,7 +23,7 @@
 - =scripts/demo-video.sh= 、 =scripts/demo_video.py= 、 =scripts/demo-video.el=
 - =scripts/orphans.el= 、 =scripts/smoketest.el= 、 =scripts/smoketest_daemon.py= 、 =scripts/test_fresh.py= 、 =scripts/auto_refactor.py= 、 =scripts/pre-commit=
 
-tangle は =make tangle= が、 =README.org= や =org/*.org= とあわせて行います。tangle 先は =../scripts/= です。
+tangle は、 =README.org= や =org/*.org= と合わせて、 =make tangle= が行います。tangle 先は =../scripts/= です。
 
 * Appendix: check_emphasis.py — 効かない Org 強調記法の検出スクリプト
 :PROPERTIES:
@@ -31,47 +31,47 @@ tangle は =make tangle= が、 =README.org= や =org/*.org= とあわせて行�
 :header-args:python: :tangle ../scripts/check_emphasis.py :mkdirp yes :comments link
 :END:
 
-=make check-emphasis= （ =make lint= にも含まれる）が呼び出す検査本体です。
+=make check-emphasis= （ =make lint= にも含まれます）が呼び出す、検査の本体です。
 
 *なぜ Elisp ではなく Python なのか*
 
 最初の実装は Elisp（ =scripts/check-emphasis.el= 、 =--load= で読み込む方式）でした。
-しかし本リポジトリの開発環境には Emacs 本体が無く、実機で 2 件の不具合が見つかるまで
+しかし、このリポジトリの開発環境には Emacs 本体が無く、実機で 2 件の不具合が見つかるまで
 気づけませんでした。 =:comments link= が =lexical-binding= クッキーを 1 行目から
-追い出す問題と、 =--load FILE -- ARGS= における =command-line-args-left= の ="--"=
-処理の問題です。いずれも Elisp のバッチモード特有の癖であり、実行できない環境で
-書いたコードでは検証しきれませんでした。
+追い出す問題と、 =--load FILE -- ARGS= での =command-line-args-left= の ="--"=
+の扱いの問題です。どちらも、Elisp のバッチモードならではのクセで、実行できない環境で
+書いたコードでは、確かめきれませんでした。
 
-Python は本リポジトリの開発環境で実際に実行・検証できます。ロジックは Elisp 版と
-同一で、 =scripts/reload.py= と同じく標準ライブラリのみに依存します。
+Python は、このリポジトリの開発環境で、実際に実行して確かめられます。ロジックは Elisp 版と
+同じで、 =scripts/reload.py= と同じく、標準ライブラリだけを使います。
 
 *検出方法*
 
-=org-emphasis-regexp-components= が定める「直前・直後に許される文字」の集合を
+=org-emphasis-regexp-components= が定める「直前・直後に置いてよい文字」の集まりを、
 そのまま Python の =set= として持ちます。orgx-core.el の =(leaf org :config)= で
-この変数に和文の括弧・読点（「」『』（）【】、。・）を追加しているため、
-=PRE_OK= / =POST_OK= もその追加分を含めた集合にしてあります。Elisp 側の値を
-実行時に import することはできないため、orgx-core.el を変更した場合は
-=PRE_OK= / =POST_OK= を手作業で同期させてください。 =verbatim= と ~code~ を
-先に確定させて保護領域とし、次に *bold* 候補を、保護領域との位置関係で 3 通りに
+この変数に和文の括弧・読点（「」『』（）【】、。・）を足しているので、
+=PRE_OK= / =POST_OK= も、その足した分を含めた集まりにしてあります。Elisp 側の値を
+実行時に import することはできないので、orgx-core.el を変えたときは、
+=PRE_OK= / =POST_OK= を手で合わせてください。 =verbatim= と ~code~ を
+先に確定させて保護する範囲とし、そのうえで *bold* の候補を、保護した範囲との位置関係で 3 通りに
 分けて判定します。
 
-- 保護領域が bold 候補を完全に包含する（例: =*scratch*= の =*= ）—
-  保護領域内の文字列がたまたま =*text*= の形をしているだけで、この =*= は
-  そもそも実在する強調マーカーではありません。検査対象から除外します。
-- bold 候補が保護領域を完全に包含する（例: 「なぜ =foo= を使うのか」を
+- 保護した範囲が bold の候補をまるごと含んでいる（例: =*scratch*= の =*= ）—
+  保護した範囲の中の文字列が、たまたま =*text*= の形をしているだけで、この =*= は
+  もともと、本物の強調マーカーではありません。検査の対象から外します。
+- bold の候補が、保護した範囲をまるごと含んでいる（例: 「なぜ =foo= を使うのか」を
   bold で囲んだ場合）—
-  Org の強調構文はネストしません。=org-emph-re= はマーカー種別ごとに 1 本の
-  正規表現で、最初に見つかった外側のマッチが行の該当範囲を丸ごと消費します。
-  そのため、内側の =foo= は独立した verbatim として再マッチされず、"=" 記号がそのまま
-  literal 文字として表示されます。これは違反として報告します。
-- 保護領域と bold 候補が部分的にしか重ならない（例: =if-let*= と =when-let*=
-  のように、識別子自体に含まれるリテラルの =*= が離れた 2 つの verbatim
-  スパンをまたいで =*...*= の形に見えてしまう）— どちらの包含関係でもない
-  ため、実在する強調マーカーの組ではないと判断し、除外します。
+  Org の強調の構文は、入れ子になりません。 =org-emph-re= はマーカーの種類ごとに 1 本の
+  正規表現で、最初に見つかった外側のマッチが、行の該当する範囲をまるごと使ってしまいます。
+  そのため、内側の =foo= は、独立した verbatim として読み直されず、"=" の記号が、そのまま
+  文字として表示されます。これは違反として報告します。
+- 保護した範囲と bold の候補が、一部だけ重なっている（例: =if-let*= と =when-let*=
+  のように、識別子そのものに含まれる =*= が、離れた 2 つの verbatim
+  をまたいで、 =*...*= の形に見えてしまう場合）— どちらかがどちらかを含む関係ではない
+  ので、本物の強調マーカーの組ではないと判断して、除きます。
 
-コードブロック本文・見出し行・drawer/keyword/table 行（先頭が =:= =#= =|= ）は
-検査対象から除外します。
+コードブロックの本文、見出しの行、drawer/keyword/table の行（先頭が =:= =#= =|= ）は
+検査の対象から除きます。
 
 *実行例*
 
@@ -82,7 +82,7 @@ $ python3 scripts/check_emphasis.py README.org
 [check-emphasis] FAILED: 1 ineffective marker(s)
 #+end_example
 
-複数ファイルを一度に検査できる作りになっています。 =make check-emphasis= は、 =README.org= と
+複数のファイルを一度に検査できます。 =make check-emphasis= は、 =README.org= と
 =org/*.org= のすべて（ =$(ALL_ORGS)= ）をまとめて渡します。
 
 #+begin_src python
@@ -288,29 +288,29 @@ $ python3 scripts/check_emphasis.py README.org
 :header-args:python: :tangle ../scripts/check_fboundp_guards.py :mkdirp yes :comments link
 :END:
 
-=make check-fboundp-guards= （ =make lint= にも含まれる）が呼び出す検査本体です。
+=make check-fboundp-guards= （ =make lint= にも含まれます）が呼び出す、検査の本体です。
 
 *何を検出するためのツールか*
 
 =(when (fboundp 'X) ... #'X ...)= という形——つまり X をコマンドとして
-キーバインドやフックに登録している箇所——で、X が実際に解決できない状態を検出します。
-このパターンは、 =condition-case= のようにエラーを出して落ちるわけではありません。
-=fboundp= が =nil= を返すだけで、 *黙って何も登録されません* 。実機で動かして
-初めて気づく、という壊れ方をします。
+キーバインドやフックに登録している箇所——で、X が実際には解決できない状態を見つけます。
+このパターンは、 =condition-case= のように、エラーを出して落ちるわけではありません。
+=fboundp= が =nil= を返すだけで、 *何も言わずに、何も登録されません* 。実機で動かして
+はじめて気づく、という壊れ方をします。
 
-このリポジトリでも、この形のバグが実際に 2 件見つかっています。 =dev-music.el= を
+このリポジトリでも、この形のバグが、実際に 2 件見つかっています。 =dev-music.el= を
 =leaf= の =:commands= 経由の遅延ロードに変えたとき、素の =emms= コマンド自体を
-=:commands= リストに入れ忘れていたケースと、 =restart-emacs= パッケージの
-=leaf= 宣言自体がどこにも存在しないのに =(fboundp 'restart-emacs)= だけ
-書かれていたケースです。どちらも起動時にエラーは出ず、該当のキーバインドが
-静かに機能しないだけでした。
+=:commands= のリストに入れ忘れていたケースと、 =restart-emacs= パッケージの
+=leaf= 宣言そのものがどこにも無いのに、 =(fboundp 'restart-emacs)= だけが
+書かれていたケースです。どちらも、起動のときにエラーは出ず、そのキーバインドが
+静かに働かないだけでした。
 
 *検査の絞り込み方*
 
-単なる機能検出のための =fboundp= （例: =(when (fboundp 'treesit-available-p) ...)= ）は
-対象外にしています。 =X= が本文中で =#'X= として sharp-quote 参照されている
+ただの機能検出のための =fboundp= （例: =(when (fboundp 'treesit-available-p) ...)= ）は
+対象にしません。 =X= が本文の中で =#'X= として sharp-quote で参照されている
 ——つまり「コマンドとして束縛している」——ケースだけに絞ることで、
-組み込み関数のバージョン互換チェックのような正当な用途を、誤検出しないようにしています。
+組み込み関数のバージョン互換チェックのような、正当な使い方を、誤って見つけないようにしています。
 
 X が解決できるかどうかは、次のいずれかを満たすかで判定します。
 
@@ -326,13 +326,13 @@ X が解決できるかどうかは、次のいずれかを満たすかで判定
 
 *限界*
 
-完全な elisp パーサーではなく、正規表現ベースの静的解析です。そのため、誤検出
+完全な elisp パーサーではなく、正規表現を使った静的解析です。そのため、誤検出
 （false positive）はあり得ます。実際、このツールを作ったときに、自分自身で誤検出を踏みました。
-=find_autoload_hints= の初版では、 =emms= という語が =dev-music.el= 中に大量に出てきて
-"autoload" という語と偶然近くなり、わざと再現させた =emms= バグを見逃したのです。
-判定条件を =`symbol'= という引用記法が必須になるよう絞って、直しました。指摘された箇所は、最終的に人間が目視で確認してください
+=find_autoload_hints= の最初の版では、 =emms= という語が =dev-music.el= の中に大量に出てきて
+"autoload" という語とたまたま近くなり、わざと再現させた =emms= のバグを見逃したのです。
+判定の条件を、 =`symbol'= という引用記法が必須になるよう絞って、直しました。指摘された箇所は、最後は人間が目で確かめてください
 ——このツールは「洗い出しの手間を減らす」ためのもので、無条件に
-信頼できる完全な保証ではありません。
+信頼できる、完全な保証ではありません。
 
 #+begin_src python
   #!/usr/bin/env python3
@@ -509,37 +509,37 @@ X が解決できるかどうかは、次のいずれかを満たすかで判定
 :header-args:python: :tangle ../scripts/reload.py :mkdirp yes :comments link
 :END:
 
-=make reload= と同じことを行うスタンドアロンの Python スクリプトです。 =make= や
-=README.org= 内の Makefile 定義に依存せず、 =python3 scripts/reload.py= だけで
-「古い =.elc= の削除 → tangle → lexical-binding クッキー検証」を実行します。
+=make reload= と同じことを行う、単独の Python スクリプトです。 =make= や
+=README.org= の中の Makefile の定義に頼らず、 =python3 scripts/reload.py= だけで
+「古い =.elc= を削除 → tangle → lexical-binding クッキーの検証」を実行します。
 
-用途は、 =make= が使えない環境や、 =reload= を別のツール（エディタのタスク、CI、
-ファイル監視スクリプトなど）から呼びたい場合です。挙動は Makefile の =reload=
-ターゲット（ =clean= → =tangle= → =check-cookies= → =clean-orphans= ）を忠実に再現します。
+使うのは、 =make= が使えない環境や、 =reload= を別のツール（エディタのタスク、CI、
+ファイル監視スクリプトなど）から呼びたいときです。動きは、Makefile の =reload=
+ターゲット（ =clean= → =tangle= → =check-cookies= → =clean-orphans= ）を、そのまま再現します。
 
 ** 挙動
 
-=make reload= の 4 ステップと一対一で対応します。
+=make reload= の 4 つのステップと、一対一で対応します。
 
 | ステップ | Makefile | reload.py |
 |----------+----------+-----------|
-| clean | =lisp/= と =personal/= 配下の =*.elc= を削除 | =clean()= |
+| clean | =lisp/= と =personal/= の下の =*.elc= を削除 | =clean()= |
 | tangle | =emacs -Q --batch= で =org-babel-tangle-file= | =tangle()= |
-| check-cookies | 各 =.el= の 1 行目に =lexical-binding: t= があるか検証 | =check_cookies()= |
+| check-cookies | 各 =.el= の 1 行目に =lexical-binding: t= があるかを検証 | =check_cookies()= |
 | clean-orphans | tangle 先でなくなった生成物を削除（ =scripts/orphans.el= ） | =clean_orphans()= |
 
 *設計上の注記*
 
-- tangle は =make= と同じく =emacs -Q --batch= を呼びます。組み込み Org（Emacs 32.0.50 は
-  Org 9.8.10 同梱）で tangle が完結するため、外部パッケージは不要です。
-- =EMACS= 環境変数で Emacs バイナリを差し替えられます。macOS の self-contained NS ビルドでは
-  =~/.local/bin/emacs= がバンドル外では動かないため、既定値を
-  =/Applications/Emacs.app/Contents/MacOS/Emacs= とし、存在すればそれを優先します。
-  環境変数が明示されていればそちらを尊重します。
-- clean は「削除に失敗しても続行」します（Makefile の =|| true= と同じ思想）。tangle 前に
-  =.elc= が残っていると新しい =.el= を古いバイトコンパイル結果が覆い隠すため、削除は
-  best-effort でも実行する価値があります。
-- check-cookies で 1 件でも欠落があれば終了コード 1 で終わります。CI に組み込めます。
+- tangle は、 =make= と同じく =emacs -Q --batch= を呼びます。組み込みの Org（Emacs 32.0.50 は
+  Org 9.8.10 を同梱）で tangle が完結するので、外部パッケージは要りません。
+- =EMACS= 環境変数で、Emacs のバイナリを差し替えられます。macOS の self-contained な NS ビルドでは
+  =~/.local/bin/emacs= がバンドルの外では動かないため、既定値を
+  =/Applications/Emacs.app/Contents/MacOS/Emacs= とし、存在すれば、それを優先します。
+  環境変数がはっきり指定されていれば、そちらを優先します。
+- clean は「削除に失敗しても続ける」ようにしています（Makefile の =|| true= と同じ考え方です）。tangle の前に
+  =.elc= が残っていると、新しい =.el= を、古いバイトコンパイルの結果が覆い隠してしまうので、削除は
+  できる範囲でも、実行する価値があります。
+- check-cookies で 1 件でも欠けていれば、終了コード 1 で終わります。CI に組み込めます。
 
 ** 使い方
 
@@ -558,7 +558,7 @@ python3 scripts/reload.py --only tangle
 python3 scripts/reload.py --only check-cookies
 #+end_example
 
-実行後は Makefile の =reload= と同様、Emacs を再起動して新しい =.el= を読み込みます。
+実行したあとは、Makefile の =reload= と同じように、Emacs を再起動して、新しい =.el= を読み込みます。
 
 ** reload.py
 
@@ -792,11 +792,11 @@ python3 scripts/reload.py --only check-cookies
 :header-args:python: :tangle ../scripts/claude_org_roam_export.py :mkdirp yes :comments link
 :END:
 
-Claude.ai のデータエクスポート（ =conversations.json= ）を org-roam ノードに変換する
-スタンドアロンの Python スクリプトです。1 会話につき 1 つの =.org= ノードファイルを、
-=my:d:org-roam= （既定では =~/org/roam/= 配下）に書き出します。
+Claude.ai のデータエクスポート（ =conversations.json= ）を、org-roam のノードに変換する
+単独の Python スクリプトです。1 つの会話につき 1 つの =.org= ノードのファイルを、
+=my:d:org-roam= （既定では =~/org/roam/= の下）に書き出します。
 
-会話の =uuid= をそのまま org-roam の =:ID:= に再利用するため、再エクスポートしても
+会話の =uuid= をそのまま org-roam の =:ID:= に使い回すので、もう一度エクスポートしても
 同じノードが更新され、重複しません。
 
 ** データエクスポートの手順
@@ -804,19 +804,19 @@ Claude.ai のデータエクスポート（ =conversations.json= ）を org-roam
 1. Claude.ai の Settings → Privacy → Export data を実行します。
 2. メールで ZIP アーカイブが届きます。展開すると =user.json= 、 =conversations.json= 、
    =projects.json= 、 =artifacts.json= が入っています。
-3. 本スクリプトは =conversations.json= を入力に取ります。
+3. このスクリプトは、 =conversations.json= を入力に取ります。
 
 ** 生成されるノードの形
 
-- ファイル名は =YYYYMMDDHHMMSS-<スラッグ>.org= （ =created_at= 由来のタイムスタンプ + タイトル）
-- ファイルレベルの =:PROPERTIES:= に =:ID:= （会話 uuid）、 =:CREATED:= 、 =:UPDATED:= 、
+- ファイル名は =YYYYMMDDHHMMSS-<スラッグ>.org= （ =created_at= から作ったタイムスタンプ + タイトル）
+- ファイルレベルの =:PROPERTIES:= に =:ID:= （会話の uuid）、 =:CREATED:= 、 =:UPDATED:= 、
   =:MODEL:= 、 =:SOURCE: Claude.ai= を書き込みます
-- =#+title:= に会話名（無ければ最初のメッセージの先頭行）、 =#+filetags:= にタグを付けます
+- =#+title:= に会話の名前（無ければ最初のメッセージの先頭行）、 =#+filetags:= にタグを付けます
 - 既定では、1 メッセージにつき =** User= / =** Claude= の見出しを立てます。
-  =--no-heading-per-message= を付けると、見出しを立てず本文を連結します
+  =--no-heading-per-message= を付けると、見出しは立てず、本文をつなげます
 
-スラッグ生成は ASCII に加えてひらがな・カタカナ・CJK 統合漢字を保持するので、
-日本語タイトルでも読めるファイル名になります。
+スラッグを作るときは、ASCII に加えて、ひらがな・カタカナ・CJK 統合漢字を残すので、
+日本語のタイトルでも、読めるファイル名になります。
 
 ** 使い方
 
@@ -837,17 +837,17 @@ python3 scripts/claude_org_roam_export.py conversations.json ~/org/roam/claude \
     --fresh-uuid
 #+end_example
 
-変換後、Emacs で =M-x org-roam-db-sync= を実行すると新しいノードが org-roam の
-データベースに登録されます。本設定では org-roam の autosync を起動時に有効化しない
-（ =my/org-roam-autosync-enable= による対話起動）ため、 =org-roam-db-sync= を明示的に
-呼ぶか、autosync を有効化してから変換結果を反映してください。
+変換したあと、Emacs で =M-x org-roam-db-sync= を実行すると、新しいノードが org-roam の
+データベースに登録されます。この設定では、org-roam の autosync を起動のときに有効にしません
+（ =my/org-roam-autosync-enable= で、必要なときに有効にします）。そのため、 =org-roam-db-sync= をはっきり
+呼ぶか、autosync を有効にしてから、変換した結果を反映してください。
 
 *出力先に関する注記*
 
-出力ディレクトリは引数で指定します。本設定の =my:d:org-roam= （ =personal/<login>.el= で
-上書き可能）配下を指定すれば、既存の org-roam ノードと同じ場所に並びます。org-roam の
-ノードは 1 ファイル 1 ノードが基本なので、Claude 由来のノードだけをサブディレクトリ
-（例: =~/org/roam/claude= ）にまとめておくと、後で一括削除や再エクスポートがしやすくなります。
+出力先のディレクトリは、引数で指定します。この設定の =my:d:org-roam= （ =personal/<login>.el= で
+上書きできます）の下を指定すれば、今ある org-roam のノードと同じ場所に並びます。org-roam の
+ノードは、1 ファイルに 1 ノードが基本なので、Claude 由来のノードだけをサブディレクトリ
+（例: =~/org/roam/claude= ）にまとめておくと、あとで、まとめて削除したり、もう一度エクスポートしたりしやすくなります。
 
 ** claude_org_roam_export.py
 
@@ -1059,7 +1059,7 @@ python3 scripts/claude_org_roam_export.py conversations.json ~/org/roam/claude \
 :END:
 
 Installation 節のビルド情報の表（ =my/print-build-info= の出力）を、再ビルドした Emacs の実際の値で
-書き換えるスクリプトです。dotfiles の =build-emacs-macos.sh= の後に実行します。
+書き換えるスクリプトです。dotfiles の =build-emacs-macos.sh= のあとに実行します。
 
 *仕組み*
 
@@ -1078,14 +1078,14 @@ python3 scripts/update_build_info.py --dry-run  # 差分だけ表示する
 python3 scripts/update_build_info.py --check    # 古ければ差分を出して終了コード 1
 #+end_example
 
-=--check= は、再ビルドの後で README の更新を忘れていないかを確かめるのに使えます。実行すると、
-=README.org= が変わるので、 =git diff README.org= で確認してからコミットします。
+=--check= は、再ビルドしたあとで、README の更新を忘れていないかを確かめるのに使えます。実行すると、
+=README.org= が変わるので、 =git diff README.org= で確かめてから、コミットします。
 
 *注意*
 
-- =lisp/features/dev-tools.el= は =org/dev.org= から tangle される生成物です。 =make tangle= （または =make reload= ）の後に実行します。
-- 日付（ =Date= ）は =emacs-build-time= 、コミット（ =Commit= ）は =emacs-repository-version= （ビルド時に埋め込まれた値）です。
-  ビルドスクリプトがソースのコミットを変えずに再ビルドしただけなら、日付だけが変わります。
+- =lisp/features/dev-tools.el= は、 =org/dev.org= から tangle で作られる生成物です。 =make tangle= （または =make reload= ）のあとに実行します。
+- 日付（ =Date= ）は =emacs-build-time= 、コミット（ =Commit= ）は =emacs-repository-version= （ビルドのときに埋め込まれた値）です。
+  ビルドスクリプトが、ソースのコミットを変えずに再ビルドしただけなら、日付だけが変わります。
 
 #+NAME: update-build-info-py
 #+begin_src python
@@ -1201,15 +1201,15 @@ python3 scripts/update_build_info.py --check    # 古ければ差分を出して
 :header-args:emacs-lisp: :tangle ../scripts/check-bytecomp.el :mkdirp yes
 :END:
 
-=make check-bytecomp= が呼び出す、バイトコンパイル警告の集計スクリプトです。
+=make check-bytecomp= が呼び出す、バイトコンパイルの警告を数えるスクリプトです。
 
 *なぜ lint に含めないのか*
 
 - *init を読み込む必要がある* — パッケージが読み込まれていない状態でコンパイルすると、
   ほとんどの警告は「未宣言の変数」「未定義の関数」という、読み込み前の警告になります。
-  実際の警告だけを見るため、 =early-init.el= と =init.el= を読み込んだ Emacs でコンパイルします。
-- *時間がかかる* — 約 40 秒（環境による）かかるため、 =make lint= には含めません。
-- *出力先* — コンパイル結果は一時ディレクトリへ出し、 =lisp/= には =.elc= を作りません。
+  本物の警告だけを見るため、 =early-init.el= と =init.el= を読み込んだ Emacs でコンパイルします。
+- *時間がかかる* — 約 40 秒（環境によります）かかるため、 =make lint= には含めません。
+- *出力先* — コンパイルの結果は一時ディレクトリに出し、 =lisp/= には =.elc= を作りません。
 
 *使い方*
 
@@ -1219,10 +1219,10 @@ make check-bytecomp
 CHECK_BYTECOMP_FILES="lisp/features/ui-theme.el personal/ac1965.el" make check-bytecomp
 #+end_example
 
-警告が 1 件でもあれば、 =ファイル:行:桁: Warning: ...= の一覧を出し、終了コード 1 で終わります。次も警告として数えます。
+警告が 1 件でもあれば、 =ファイル:行:桁: Warning: ...= の一覧を出し、終了コード 1 で終わります。次も、警告として数えます。
 
-- コンパイルできなかったファイル（括弧の不一致など、読み込めない形式）
-- init の後でロードされていないモジュール（ =my:modules= と =my:modules-extra= のうち、 =my:modules-skip= に無いもの。ロードに失敗しても =my/modules-load= はメッセージを出すだけなので、ここで拾う）
+- コンパイルできなかったファイル（括弧が合っていないなど、読み込めない形式）
+- init のあとでロードされていないモジュール（ =my:modules= と =my:modules-extra= のうち、 =my:modules-skip= に無いもの。ロードに失敗しても =my/modules-load= はメッセージを出すだけなので、ここで見つけます）
 
 #+NAME: check-bytecomp-el
 #+begin_src emacs-lisp
@@ -1349,7 +1349,7 @@ CHECK_BYTECOMP_FILES="lisp/features/ui-theme.el personal/ac1965.el" make check-b
 :header-args:emacs-lisp: :tangle ../scripts/smoketest.el :mkdirp yes
 :END:
 
-=make smoketest= が呼び出す、設定を変えたあとの起動テストと動作テストです。
+=make smoketest= が呼び出す、設定を変えたあとの、起動のテストと動作のテストです。
 =make lint= と =make check-bytecomp= は、コードを *読んで* 検査します。
 このテストは、設定を *実際に読み込んだ Emacs* で、キーや補完が動くかを確かめます。
 たとえば、キーに割り当てたコマンドが未定義になっている不具合は、静的な検査では見つかりません。
@@ -1358,12 +1358,12 @@ CHECK_BYTECOMP_FILES="lisp/features/ui-theme.el personal/ac1965.el" make check-b
 
 | 区分 | 確認すること |
 |---+---|
-| 起動 | init を読み込んで警告が出ないこと、 =my:modules= と =my:modules-extra= が全てロードされること |
+| 起動 | init を読み込んで警告が出ないこと、 =my:modules= と =my:modules-extra= がすべてロードされること |
 | ミニバッファ | vertico、vertico-directory、consult、consult-dir、embark、wgrep のキーと設定値 |
 | バッファ内補完 | corfu と、その拡張（popupinfo、history、terminal）の有効化と設定値 |
-| キー割り当て | =C-s= 、 =M-SPC /= などの主要なキーが、 =commandp= を満たすコマンドへ結びついていること |
-| 補完の実動作 | 一時バッファで、elisp のシンボルと dabbrev の単語が実際に補完されること |
-| Eglot の合流 | Eglot を代役に差し替え、 =cape-dabbrev= との合流、冪等性、解除を確かめること |
+| キー割り当て | =C-s= 、 =M-SPC /= などの主なキーが、 =commandp= を満たすコマンドに結びついていること |
+| 補完の実際の動き | 一時バッファで、elisp のシンボルと dabbrev の単語が、実際に補完されること |
+| Eglot の合流 | Eglot を代役に差し替え、 =cape-dabbrev= との合流、何度やっても結果が同じこと、解除を確かめること |
 
 *使い方*
 
@@ -1372,38 +1372,38 @@ make smoketest
 #+end_example
 
 全項目を実行し、 =PASS= または =FAIL= の行を出します。 =FAIL= が 1 件でもあれば、終了コード 1 で終わります。
-最後の行に、 =PASS= と =FAIL= の件数を出します。約 40 秒かかるため、 =make lint= には含めません。
+最後の行に、 =PASS= と =FAIL= の件数を出します。約 40 秒かかるので、 =make lint= には含めません。
 
 *設定を変えたあとの手順*
 
 1. =make reload= で tangle し直します。
-2. =make lint= で静的に検査します。
+2. =make lint= で、静的に検査します。
 3. =make smoketest= で、起動と動作を確かめます。
-4. Emacs を再起動して、画面表示のような、このテストで確かめられないことを目で確認します。
+4. Emacs を再起動して、画面の表示のような、このテストでは確かめられないことを、目で確かめます。
 
 *なぜ straight のキャッシュを退避するのか*
 
-バッチで動く Emacs は、終了時に straight のビルドキャッシュ（ =build-<版>-cache.el= ）を書き直します。
-バッチではパッケージの設定が一部しか評価されないため、書き直されたキャッシュには autoload の欠けたものが入ります。
+バッチで動く Emacs は、終了のときに、straight のビルドキャッシュ（ =build-<版>-cache.el= ）を書き直します。
+バッチでは、パッケージの設定が一部しか評価されないので、書き直されたキャッシュには、autoload が欠けたものが入ります。
 その状態で GUI の Emacs を起動すると、 =consult-line= が未定義になり、
 =Wrong type argument: commandp, consult-line= のエラーが出ます（2026-10-31 に実際に起きました）。
-そのため、このスクリプトは開始時にキャッシュの内容を控え、終了時に元へ戻します。
-キャッシュが無かったときは、次の起動で作り直されるよう、削除します。
+そのため、このスクリプトは、開始のときにキャッシュの内容を控え、終わるときに元に戻します。
+キャッシュが無かったときは、次の起動で作り直されるように、削除します。
 
-=make check-bytecomp= と =make cheatsheet= も同じようにバッチで init を読み込むので、
-同じ書き直しが起きる可能性があります。この退避は、それらには入れていません。
+=make check-bytecomp= と =make cheatsheet= も、同じようにバッチで init を読み込むので、
+同じ書き直しが起きるかもしれません。この退避は、それらには入れていません。
 
 *テストを足すには*
 
 =smoketest--<区分>= という関数に、 =smoketest--check= の呼び出しを足します。
-第 1 引数は結果の行に出る名前、第 2 引数は式です。式が =nil= を返すか、エラーを出すと =FAIL= になります。
+第 1 引数は、結果の行に出る名前、第 2 引数は式です。式が =nil= を返すか、エラーを出すと =FAIL= になります。
 新しい区分を作ったら、 =smoketest-run= の呼び出しの並びにも足します。
 
 *このテストで確かめられないこと*
 
 - 画面の表示（posframe、popupinfo の横表示、アイコン）
-- 端末フレームでの corfu-terminal の実際の描画
-- 実際の LSP サーバとの接続（Eglot は代役で確かめます）
+- 端末のフレームでの、corfu-terminal の実際の描画
+- 本物の LSP サーバとの接続（Eglot は、代役で確かめます）
 
 #+NAME: smoketest-el
 #+begin_src emacs-lisp
@@ -2333,8 +2333,8 @@ PREFIX is the key sequence leading to MAP, as a string, for the messages."
 :CUSTOM_ID: appendix-demo-screenshot
 :END:
 
-=demo.png= （README 冒頭のスクリーンショット）を、同じ手順で撮り直すための 3 つのスクリプトです。
-いずれも =scripts/= へ tangle されます。
+=demo.png= （README の冒頭のスクリーンショット）を、同じ手順で撮り直すための 3 つのスクリプトです。
+どれも =scripts/= に tangle されます。
 
 | ファイル | 役割 |
 |----------+------|
@@ -2377,7 +2377,7 @@ python3 scripts/compose.py /tmp/dark.png /tmp/light.png demo.png \\
 
 *設計上の注記*
 
-- =layout= は =window-setup-hook= の中で同期的に組みます。この設定では、 =-l= で読み込んだファイルの中で作った
+- =layout= は =window-setup-hook= の中で、同期的に組みます。この設定では、 =-l= で読み込んだファイルの中で作った
   タイマーが動かなかったので（原因は調べていません）、タイマーには頼りません。 =make lint= の完了も
   =accept-process-output= で待ちます
 - =complete= と =vertico= は入力待ちの状態を撮るので、完了マーカーだけをタイマー（ =demo--ready-after= ）で書きます。
@@ -2389,12 +2389,12 @@ python3 scripts/compose.py /tmp/dark.png /tmp/light.png demo.png \\
 - 画面がロックされていると、Emacs のフレームが描かれず、場面が組まれないまま待ち続けて
   タイムアウトします。 =shot.sh= は最初にロックを確かめ、ロック中なら撮影せずに失敗します
   （ロックの解除は人がします。ディスプレイを起こすだけでは足りません）
-- 非表示や別 Space のウィンドウは、 =screencapture= で撮れません。 =shot.sh= は、ウィンドウが見つからないとき
+- 非表示のウィンドウや、別の Space にあるウィンドウは、 =screencapture= では撮れません。 =shot.sh= は、ウィンドウが見つからないとき
   ディスプレイを起こし、Emacs を前面に出します（画面が一瞬切り替わります）
-- nano の variant は =.var/nano-variant= に保存されます。 =shot.sh= は撮影後に元の値へ戻します
+- nano の variant は =.var/nano-variant= に保存されます。 =shot.sh= は、撮影のあとに元の値に戻します
 - 入力ソースが日本語だと、nano の modeline に IME の「あ」が出て、未確定の文字も画面に写り込みます。 =shot.sh= は撮影の間だけ
   入力ソースを英字（ =com.apple.keylayout.ABC= ）にし、終わると元へ戻します（ =macism= が無ければ何もしません）
-- 後片付けでは、コマンドラインに =demo-layout.el= を含む Emacs だけを終了させます。普段使いの Emacs は巻き込みません
+- 後片づけでは、コマンドラインに =demo-layout.el= を含む Emacs だけを終了させます。ふだん使っている Emacs は巻き込みません
 - 撮影のたびに Emacs を起動するので、 =desktop-save-mode= は撮影中だけ無効にします
 - 撮影中の Emacs は、画面の前面でキー入力を受け取ります。うっかり打った文字が =org/ui.org= などのバッファに入り、
   =auto-save-visited-mode= でディスクへ保存されると、正本が壊れます（実際に、行頭に「と」が混入して、tangle 結果の
@@ -2918,7 +2918,7 @@ Corfu や Vertico などは `window-setup-hook' より後に読まれる。そ�
 :END:
 
 =demo.mp4= と =demo.gif= （README の「Clone and First Steps」の上にあるデモ動画。GIF は README に直接はめ込み、MP4 は高画質の版）を、同じ手順で撮り直すための 3 つのスクリプトです。
-いずれも =scripts/= へ tangle されます。動画は、ウィンドウ操作、consult と vertico、multiple-cursors、magit の 4 場面を、
+どれも =scripts/= に tangle されます。動画は、ウィンドウ操作、consult と vertico、multiple-cursors、magit の 4 つの場面を、
 約 2 分で見せます。
 
 | ファイル | 役割 |
@@ -3278,10 +3278,10 @@ DEMO_WIDTH=1440 scripts/demo-video.sh demo.mp4
 
 =svg/emacs_keybindings_cheatsheet.svg= を作るスクリプトです。 =make cheatsheet= が呼び出します。
 
-以前のこの SVG は、Python の ReportLab で作った手動管理のアセットで、文字がパスになっていました。
-生成元がリポジトリになく、設定を変えても追従しないため、実際の割り当てとずれていました
+以前のこの SVG は、Python の ReportLab で作った、手で管理するファイルで、文字がパスになっていました。
+作るためのもとがリポジトリになく、設定を変えても追いつかないため、実際の割り当てとずれていました
 （存在しない =M-SPC q r= を載せていた、 =M-SPC O= や =M-SPC t n= が無い、など）。このスクリプトは、
-*起動した Emacs のキーマップそのもの* を読んで SVG を書き出します。手で書いたコマンド名はありません。
+*起動した Emacs のキーマップそのもの* を読んで、SVG を書き出します。手で書いたコマンド名はありません。
 
 *何を読むか*
 
@@ -3292,8 +3292,8 @@ DEMO_WIDTH=1440 scripts/demo-video.sh demo.mp4
 | m（Org Local） | =org-mode-map= の =M-SPC m ...= を読む（ =orgx-fold= と =ui-keymap= の割り当て） |
 | Embark | =s-/= 、 =s-;= 、 =C-<f2>= の現在の割り当てを読む |
 
-見出しの表に無いサブマップが増えたときは、エラーで止まります（見出しを足すまで生成できません）。
-個人設定（ =ac1965--bind-leader-keys= ）の割り当ては載せますが、デバイス固有（ =device-*.el= ）は載せません。
+見出しの表に無いサブマップが増えたときは、エラーで止まります（見出しを足すまで作れません）。
+個人設定（ =ac1965--bind-leader-keys= ）の割り当ては載せますが、マシンごとの設定（ =device-*.el= ）は載せません。
 
 *使い方*
 
@@ -3302,9 +3302,9 @@ make cheatsheet          # svg/emacs_keybindings_cheatsheet.svg を書き直す
 make check-cheatsheet    # 書き出さずに、コミット済みの SVG が今のキーマップと同じかを調べる（違えば終了コード 1）
 #+end_example
 
-出力は決まった順序で作るので、割り当てを変えていなければ、何度作っても同じ内容になります。
-文字は SVG のテキスト要素なので、差分も読めます。 =make check-cheatsheet= は約 40 秒かかるため
-=make lint= には含めません（ =make check-bytecomp= と同じ扱い）。
+出力は決まった順番で作るので、割り当てを変えていなければ、何度作っても同じ内容になります。
+文字は SVG のテキスト要素なので、差分も読めます。 =make check-cheatsheet= は約 40 秒かかるので、
+=make lint= には含めません（ =make check-bytecomp= と同じ扱いです）。
 
 #+NAME: cheatsheet-el
 #+begin_src emacs-lisp
@@ -3570,8 +3570,8 @@ make check-cheatsheet    # 書き出さずに、コミット済みの SVG が今
 :header-args:python: :tangle ../scripts/check_modules.py :tangle-mode (identity #o755) :mkdirp yes :comments no
 :END:
 
-=make check-modules= （ =make lint= にも含まれる）が呼び出す検査本体です。 =lisp/modules.el= の
-=my:modules= と =personal/*.el= の =my:modules-extra= をテキストとして読み、Emacs を起動せずに
+=make check-modules= （ =make lint= にも含まれます）が呼び出す、検査の本体です。 =lisp/modules.el= の
+=my:modules= と =personal/*.el= の =my:modules-extra= をテキストとして読み、Emacs を起動せずに、
 次の 5 点を確かめます。
 
 - 挙がっているモジュールごとに =lisp/<core|features>/<名前>.el= が実在し、 =(provide '<名前>)= を持つこと
@@ -3583,7 +3583,7 @@ make check-cheatsheet    # 書き出さずに、コミット済みの SVG が今
 オンデマンドの一覧（ =ON_DEMAND= ）は、 =core-switches= や =ui-theme= が必要になった時に読むモジュール、
 起動時の Org 遅延ロードのために意図して外している =orgx-roam-ui= です。ここに無い未登録の =.el= は、ロード漏れの疑いとして失敗にします。
 
-Python にしたのは、 =check_emphasis.py= と同じ理由です。Emacs を起動せず、標準ライブラリだけで実行して検証できます。
+Python にしたのは、 =check_emphasis.py= と同じ理由です。Emacs を起動せず、標準ライブラリだけで、実行して確かめられます。
 
 #+NAME: appendix-check-modules-py-src
 #+begin_src python
@@ -3733,7 +3733,7 @@ Python にしたのは、 =check_emphasis.py= と同じ理由です。Emacs を�
 :END:
 
 =make stats= が呼び出します。層ごとのファイル数、行数、コメント行数を表にします。AGENTS.md に書く
-モジュール数や tangle ターゲットの総数は、手で数えるとずれるため、この出力から写します。
+モジュール数や tangle ターゲットの総数は、手で数えるとずれるので、この出力から写します。
 
 #+NAME: appendix-stats-py-src
 #+begin_src python
@@ -3794,7 +3794,7 @@ Python にしたのは、 =check_emphasis.py= と同じ理由です。Emacs を�
 :END:
 
 =make check-docs= が呼び出します（ =make lint= にも含まれます）。 =README.org= と =AGENTS.md= には、数や名前を
-書いた箇所がたくさんあります。コードを変えると、これらは気づかないうちにずれます。実際に、ファイル数や
+書いた箇所がたくさんあります。コードを変えると、これらは、気づかないうちにずれます。実際に、ファイル数や
 図の枚数、削除済みの関数名が、何度もずれました。機械で確かめられるものは、機械で確かめます。
 
 *確かめること*
@@ -3807,7 +3807,7 @@ Python にしたのは、 =check_emphasis.py= と同じ理由です。Emacs を�
 | 名前 | AGENTS.md の =make= のターゲットが、Makefile にあるか |
 
 意味（説明が正しいか）までは確かめません。確かめられるのは、数と名前が実在することだけです。
-ワイルドカードや接頭辞だけの書き方（ =my/= や =personal-*.el= など）は、意図した書き方として許してあります。
+ワイルドカードや接頭辞だけの書き方（ =my/= や =personal-*.el= など）は、わざとそう書いているものとして、許してあります。
 
 tangle したファイルを読むので、先に =make tangle= （または =make reload= ）を実行してください。
 
@@ -4013,16 +4013,16 @@ make bench-startup BENCH_ARGS="--runs 8 --save"      # 8 回測り、結果を�
 #+end_example
 
 基準は =.var/bench-startup.json= （ =git= の管理外）に保存します。次からの実行は、基準との差を示し、
-*10% 以上遅く、かつ測定のばらつきより大きい* ときに、終了コード 1 で終わります（ =--threshold= で変えられます）。
+*10% 以上遅く、しかも測定のばらつきより大きい* ときに、終了コード 1 で終わります（ =--threshold= で変えられます）。
 ただし、基準を保存したときと *負荷平均が 1 以上違う* ときは、差を示すだけで、判定しません（ =--load-tolerance= ）。
-機械が忙しいと起動が遅くなるため、負荷の違う基準との比較は、設定の変更とは関係なく「遅くなった」と出てしまいます
-（実際に、変更していないのに +15% と出たことがあります。設定を交互に切り替えて測ると、差は +1.8% で、ばらつきの内でした）。
+機械が忙しいと起動が遅くなるので、負荷の違う基準と比べると、設定の変更とは関係なく「遅くなった」と出てしまいます
+（実際に、変更していないのに +15% と出たことがあります。設定を交互に切り替えて測ると、差は +1.8% で、ばらつきの範囲内でした）。
 
 *注意*
 
 - 測っている間、Emacs のウィンドウが 5 回出ては消えます。
 - 機械が忙しいと、結果がばらつきます。実行の前に負荷平均を表示します。変更の前後を比べるときは、
-  設定を交互に切り替えて何度も測るほうが確かです（ =make bench-startup= 1 回では、小さな差は見えません）。
+  設定を交互に切り替えて何度も測るほうが確かです（ =make bench-startup= を 1 回やっただけでは、小さな差は見えません）。
 - 起動の内訳（どの関数が遅いか）は、 ~EMACS_STARTUP_PROFILE=1 emacs~ で起動して、 =M-x my/modules-report= で見ます。
 
 #+NAME: appendix-bench-startup-py-src
@@ -4155,7 +4155,7 @@ make bench-startup BENCH_ARGS="--runs 8 --save"      # 8 回測り、結果を�
 
 *なぜ必要か*
 
-生成ファイル（ =lisp/= 、 =personal/= など）は =.gitignore= の対象で、コミットされません。
+生成されるファイル（ =lisp/= 、 =personal/= など）は =.gitignore= の対象で、コミットされません。
 正本は =README.org= と =org/*.org= です。正本を編集したのに、 =make reload= を忘れて検査すると、
 古い生成ファイルを検査してしまい、検査が通ったように見えます。このフックは、コミットの前に必ず
 tangle し直すので、その取り違えを防ぎます。
@@ -4209,7 +4209,7 @@ SKIP_HOOKS=1 git commit -m "..."   # 急ぐときだけ、フックを飛ばす
 :END:
 
 =make smoketest-daemon= が呼び出します。この設定には、 =(daemonp)= で分岐する箇所が多くあります（フォント、テーマ、
-posframe、ligature、nano-modeline などを、最初のグラフィカルなフレームができた時点で当てる）。
+posframe、ligature、nano-modeline などを、最初のグラフィカルなフレームができたときに当てる）。
 =make smoketest= はバッチで動くので、この分岐は通りません。デーモンとして起動して、確かめます。
 
 *流れ*
@@ -4223,7 +4223,7 @@ posframe、ligature、nano-modeline などを、最初のグラフィカルな�
    当たっている。
 4. デーモンを止める。
 
-グラフィカルなフレームが数秒、画面に出ます。画面が無い環境では =--no-frame= を付けると、手順 3 を飛ばします。
+グラフィカルなフレームが、数秒、画面に出ます。画面が無い環境では =--no-frame= を付けると、手順 3 を飛ばします。
 約 20 秒かかるので、 =make verify= には含めません。
 
 #+NAME: smoketest-daemon-py-src
@@ -4377,8 +4377,8 @@ posframe、ligature、nano-modeline などを、最初のグラフィカルな�
 :END:
 
 =make test-fresh= が呼び出します。新しいマシンでこの設定を組み立てる手順は、 =README.org= に書いてあります。
-書いてあることが本当に動くかは、書いた本人の環境では確かめられません（生成物も、パッケージも、すでにあるため）。
-そこで、一時ディレクトリへ clone し、README の手順どおりに組み立てて、動くかを確かめます。
+書いてあることが本当に動くかは、書いた本人の環境では確かめられません（生成物も、パッケージも、すでにあるからです）。
+そこで、一時ディレクトリに clone し、README の手順どおりに組み立てて、動くかを確かめます。
 
 *手順*
 
@@ -4394,8 +4394,8 @@ posframe、ligature、nano-modeline などを、最初のグラフィカルな�
 パッケージは、共有の straight のキャッシュから使うので、ネットワークは要りません。 =--isolate-cache= を付けると、
 空のキャッシュで始めるので、全パッケージを取得して作り直します（数十分かかり、ネットワークが要ります）。
 
-既定では、コミット済みの状態を clone するので、未コミットの変更は検査の対象になりません。 =--working-tree= を付けると、
-=--root= の未コミットの状態（追跡中のファイルと、新しいファイル）も clone に重ねます。コミットの前の確認に使えます。
+既定では、コミット済みの状態を clone するので、未コミットの変更は、検査の対象になりません。 =--working-tree= を付けると、
+=--root= の未コミットの状態（追跡中のファイルと、新しいファイル）も、clone に重ねます。コミットの前の確認に使えます。
 
 #+NAME: test-fresh-py-src
 #+begin_src python
@@ -4564,8 +4564,8 @@ posframe、ligature、nano-modeline などを、最初のグラフィカルな�
 *なぜ必要か*
 
 =org-babel-tangle= は、書き出すファイルを上書きするだけで、tangle 先でなくなったファイルは消しません。
-設定の新旧を行き来したときや、モジュールを統合・改名したときに、古い生成物が =lisp/= 、 =personal/= 、
-=scripts/= に残ります。残った =.el= は、 =make check-modules= を失敗させ、 =my:modules= に載っていれば古いコードを
+設定の新旧を行き来したときや、モジュールをまとめたり改名したりしたときに、古い生成物が =lisp/= 、 =personal/= 、
+=scripts/= に残ります。残った =.el= は、 =make check-modules= を失敗させ、 =my:modules= に載っていれば、古いコードを
 ロードしてしまいます。 =make reload= は =*.elc= だけを消すので、これは防げませんでした。
 
 *仕組み*
@@ -4577,7 +4577,7 @@ posframe、ligature、nano-modeline などを、最初のグラフィカルな�
 *安全策*
 
 tangle 先を 20 件より少なくしか取れなかった場合（Org 文書が読めないときなど）は、何も消さずに失敗します。
-消すのは、 =reload= で tangle と =check-cookies= が成功した後だけです。
+消すのは、 =reload= で tangle と =check-cookies= が成功したあとだけです。
 
 #+NAME: orphans-el
 #+begin_src emacs-lisp
@@ -4674,8 +4674,8 @@ tangle 先を 20 件より少なくしか取れなかった場合（Org 文書�
 :header-args:python: :tangle ../scripts/auto_refactor.py :tangle-mode (identity #o755) :mkdirp yes :comments no
 :END:
 
-=make auto-refactor= が呼び出します。Claude Code（ =claude -p= ）に、byte-compile と checkdoc の警告を、無人で直させます。
-扱う題材は、この警告の解消だけです。挙動に触れる変更（重複ヘルパーの統合、層の再編、キーバインドの変更）は、人間が指示します。
+=make auto-refactor= が呼び出します。Claude Code（ =claude -p= ）に、byte-compile と checkdoc の警告を、人の手を借りずに直させます。
+扱うのは、この警告をなくすことだけです。動きに触れる変更（重複したヘルパーをまとめる、層の再編、キーバインドの変更）は、人間が指示します。
 
 *安全のための囲い*
 
@@ -4691,13 +4691,13 @@ tangle 先を 20 件より少なくしか取れなかった場合（Org 文書�
 
 *straight のキャッシュ*
 
-init を読み込む batch の Emacs は、終了時に straight の =build-*-cache.el= を書き換えます。次の GUI の起動が、
+init を読み込む batch の Emacs は、終了のときに、straight の =build-*-cache.el= を書き換えます。次の GUI の起動が、
 =consult-line= の未定義で失敗します。そのため、実行の前にこのファイルを退避し、終わったら戻します
-（ =make smoketest= と同じ対策）。GUI の Emacs を使っていない時間に実行してください。
+（ =make smoketest= と同じ対策です）。GUI の Emacs を使っていない時間に実行してください。
 
 *launchd で定期実行する*
 
-定期実行の設定は、永続的な設定なので、自動では入れません。入れるときは、次の plist を
+定期実行の設定は、ずっと残る設定なので、自動では入れません。入れるときは、次の plist を
 =~/Library/LaunchAgents/net.ty07.emacs-auto-refactor.plist= に置き、読み込みます。
 
 #+begin_example

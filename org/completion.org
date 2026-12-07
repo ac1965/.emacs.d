@@ -8,54 +8,54 @@
 #+PROPERTY: header-args :results silent :exports code :mkdirp yes :padline no :tangle no
 #+PROPERTY: header-args:emacs-lisp :lexical t :noweb no-export :mkdirp yes :comments no
 
-completion 層（補完）のモジュールの正本です。
+completion 層（補完）のモジュールを、このファイルで管理しています。
 tangle 先は =README.org= と同じ =.emacs.d/= からの相対パス（ =../= 付き）です。
-全体の設計と索引は =../README.org= にあります。説明とコードは、各節の中に同居させています。
+全体の設計と索引は =../README.org= にあります。説明とコードは、各節にまとめて置いています。
 
 * completion 層
 :PROPERTIES:
 :CUSTOM_ID: completion-modules
 :END:
 
-completion 層は、候補を絞り込み、選ぶための仕組みの層です。 =early-init → core → ui → auth → completion → orgx → vcs → dev → utils → personal= の
-並びで、auth の次、orgx の前にあります。ここより下（early-init、core、ui、auth）に依存できますが、
-orgx 以降には依存できません。
+completion 層は、候補を絞り込んで選ぶための仕組みをまとめた層です。ロード順は =early-init → core → ui → auth → completion → orgx → vcs → dev → utils → personal= で、
+auth の次、orgx の前に来ます。手前の層（early-init、core、ui、auth）には頼れますが、
+orgx より後ろには頼れません。
 
 補完は、2 つの場面に分かれます。
 
-- *ミニバッファの補完* — =M-x= やファイル選択など、ミニバッファで候補を選ぶ場面です。Vertico が縦に候補を並べ、
-  Marginalia が注釈を添え、Consult が検索とナビゲーションを、Embark が候補への操作を足します。
-- *バッファ内の補完* — 入力中のシンボルを補う場面です。Corfu がポップアップで候補を出し、Cape が候補の出どころ
+- *ミニバッファの補完* — =M-x= やファイル選択など、ミニバッファで候補を選ぶ場面です。Vertico が候補を縦に並べ、
+  Marginalia が注釈を添え、Consult が検索や移動を、Embark が候補への操作を受け持ちます。
+- *バッファ内の補完* — 入力中のシンボルを補う場面です。Corfu が候補をポップアップで出し、Cape が候補の出どころ
   （ CAPF ）を増やします。Emacs 31 のインライン表示（ completion-preview ）も使います。
 
-どちらの場面でも、絞り込みは同じ Orderless（空白で区切った語を、順序を問わずに当てる）が担います。
+どちらの場面でも、絞り込みは同じ Orderless（空白で区切った語を、順番を問わずに当てる）が受け持ちます。
 
 *構成*
 
-| モジュール | 責務 |
+| モジュール | 役割 |
 |------------|------|
-| =completion-core= | 補完スタイル（orderless + basic）と、Emacs 31 の補完エンジンの設定 |
-| =completion-vertico= | Vertico、Marginalia、vertico-posframe、ファイル名補完の操作、入力の再開と中断（vertico-repeat / vertico-suspend） |
+| =completion-core= | 補完のスタイル（orderless + basic）と、Emacs 31 の補完エンジンの設定 |
+| =completion-vertico= | Vertico、Marginalia、vertico-posframe、ファイル名補完の操作、入力のやり直しと一時中断（vertico-repeat / vertico-suspend） |
 | =completion-consult= | Consult と consult-dir。xref の候補表示 |
-| =completion-embark= | Embark と wgrep。候補に対する文脈依存の操作 |
+| =completion-embark= | Embark と wgrep。候補に合わせた操作 |
 | =completion-corfu= | Corfu、Cape、kind-icon、corfu-terminal、Emacs 31 の completion-preview |
-| =completion-icons= | ibuffer と補完の注釈への nerd-icons の統合 |
-| =completion-capf= | モード別の CAPF の並びと、補完のカテゴリ別スタイル |
+| =completion-icons= | ibuffer と補完の注釈に nerd-icons のアイコンをつなぐ |
+| =completion-capf= | モードごとの CAPF の並びと、補完のカテゴリごとのスタイル |
 | =completion-org-src= | Org のソースブロックの編集バッファ向けの補完設定 |
-| =completion-lsp= | プロジェクトを切り替えたときの、不要になった Eglot サーバの停止 |
+| =completion-lsp= | プロジェクトを切り替えたときに、いらなくなった Eglot サーバを止める |
 
 ロード順は、上の表の順です（ =lisp/modules.el= の =my:modules= ）。
 
 *この層の方針*
 
 - *初期化は一度だけ、フレームができてから* — Vertico、Marginalia、Corfu、kind-icon、Cape は、 =window-setup-hook= で
-  1 回だけ初期化します（ =core-runtime-add-hook-once= が、初回で自分をフックから外します）。フレームを作るたびに
+  1 回だけ初期化します（ =core-runtime-add-hook-once= が、最初の 1 回で自分をフックから外します）。フレームを作るたびに
   設定が走らないようにするためです。
-- *デーモンでは、実フレームを待つ* — posframe のように画面の種類に依存するものは、ロード時に =display-graphic-p= で
-  分けません。デーモンの起動時には実フレームがなく、判定が常に偽になって、あとから =emacsclient -c= で
-  フレームが繋がっても、再試行されなくなるためです。初回のグラフィカルなフレームができた時点で、一度だけ有効にします。
-- *正となる設定は 1 か所に置く* — 補完のカテゴリ別の上書き（ =completion-category-overrides= ）は、
-  =completion-capf= だけが持ちます。複数のファイルで定義すると、あとから読まれたほうが黙って勝つためです。
+- *デーモンでは、本物のフレームができるのを待つ* — posframe のように画面の種類で変わるものは、ロード時に =display-graphic-p= で
+  分けません。デーモンの起動時には本物のフレームがなく、判定がいつも偽になって、あとから =emacsclient -c= で
+  フレームがつながっても、やり直されなくなるからです。最初のグラフィカルなフレームができたときに、一度だけ有効にします。
+- *基準になる設定は 1 か所に置く* — 補完のカテゴリごとの上書き（ =completion-category-overrides= ）は、
+  =completion-capf= だけが持ちます。複数のファイルで定義すると、あとから読まれたほうが黙って勝ってしまうからです。
 
 
 * completion-core.el
@@ -64,18 +64,18 @@ orgx 以降には依存できません。
 :header-args:emacs-lisp: :tangle ../lisp/features/completion-core.el
 :END:
 
-補完の土台になる設定です。ほかのモジュールは、ここで決めた補完スタイルの上に載ります。
+補完の土台になる設定です。ほかのモジュールは、ここで決めた補完スタイルの上で動きます。
 
 - *補完スタイル* — =completion-styles= は =orderless= と =basic= です。 =orderless= は、空白で区切った複数の語を、
-  順序を問わず、どこにでも一致させます。 =basic= は、 =orderless= で当たらなかったときのフォールバックです。
+  順番を問わず、どこにでも当てます。 =basic= は、 =orderless= で見つからなかったときの予備です。
 - *Emacs 31 の補完エンジン* — Emacs 31 以上でだけ有効です（ =:if (>= emacs-major-version 31)= ）。
   - =completion-eager-display= と =completion-eager-update= は =nil= に固定します。どちらも =*Completions*= を
-    ポップアップして逐次更新する機能で、その役割は Vertico がすでに担っています。将来 Emacs の既定値が変わっても、
-    候補のリストが二重に出ないようにするためです。
-  - =completion-pcm-leading-wildcard= は =t= です。 =partial-completion= が、どこでも一致する（部分一致の）ように
-    振る舞います。 =orderless= の隣に置くフォールバックとして、望ましい挙動だからです。
-- *カテゴリ別の上書きは、ここでは設定しない* — 正となる表は =completion-capf= にあります。両方に書くと、
-  あとから読まれる =completion-capf= が黙って勝ち、ここでの宣言が誤解を招くものになります。
+    ポップアップして、入力のたびに更新する機能で、その役目は Vertico がすでに果たしています。この先、Emacs の既定値が変わっても、
+    候補の一覧が二重に出ないようにするためです。
+  - =completion-pcm-leading-wildcard= は =t= です。 =partial-completion= が、どこでも当たる（部分一致の）ように
+    動きます。 =orderless= の隣に置く予備として、ちょうどよい動きだからです。
+- *カテゴリごとの上書きは、ここでは設定しない* — 基準になる表は =completion-capf= にあります。両方に書くと、
+  あとから読まれる =completion-capf= が黙って勝ち、ここでの宣言が、まぎらわしいだけのものになります。
 
 #+begin_src emacs-lisp
   ;;; completion-core.el --- 補完のコア設定 -*- lexical-binding: t; -*-
@@ -139,45 +139,45 @@ orgx 以降には依存できません。
 :header-args:emacs-lisp: :tangle ../lisp/features/completion-vertico.el
 :END:
 
-ミニバッファの UI です。候補を縦に並べ、グラフィカルな画面では、画面の中央に子フレーム（posframe）で表示します。
+ミニバッファの見た目と操作の設定です。候補を縦に並べ、グラフィカルな画面では、画面の中央に子フレーム（posframe）で表示します。
 
 *初期化のしかた*
 
-- *Vertico と Marginalia* — =vertico-mode= と =marginalia-mode= は、フレームに依存しません（ディスプレイがなくても、
+- *Vertico と Marginalia* — =vertico-mode= と =marginalia-mode= は、フレームの種類に左右されません（ディスプレイがなくても、
   ミニバッファの補完は動きます）。 =window-setup-hook= で 1 回だけ有効にします。
-- *vertico-posframe* — 画面の種類に依存するので、上とは別に扱います。
-  - 非デーモン: =window-setup-hook= の時点でグラフィカルなら、一度だけ有効にします。
-  - デーモン: 初回のグラフィカルなフレームができた時点で、 =core-runtime-run-on-first-graphic-frame= が、一度だけ
-    有効にします。子フレームの背景色が、フレームの実体化の途中ではまだ確定しないことがあるため、1 tick 遅らせています。
-  - =leaf= の =:if= は、モジュールのロード時に一度だけ評価されます。デーモンの起動時は実フレームがなく、
-    常に偽になって、パッケージ自体が一度もロードされないバグがありました。そこで =:if= をやめ、 =:require nil= にして、
-    実際の =require= と有効化は =completion-vertico--activate-posframe= に任せています。
+- *vertico-posframe* — 画面の種類に左右されるので、上とは別に扱います。
+  - デーモンでない場合: =window-setup-hook= の時点でグラフィカルなら、一度だけ有効にします。
+  - デーモンの場合: 最初のグラフィカルなフレームができたときに、 =core-runtime-run-on-first-graphic-frame= が、一度だけ
+    有効にします。フレームができあがる途中では、子フレームの背景色がまだ決まっていないことがあるので、1 tick 遅らせています。
+  - =leaf= の =:if= は、モジュールのロード時に一度だけ評価されます。デーモンの起動時は本物のフレームがなく、
+    いつも偽になって、パッケージが一度もロードされないバグがありました。そこで =:if= をやめ、 =:require nil= にして、
+    本当の =require= と有効化は =completion-vertico--activate-posframe= に任せています。
 
 *設定*
 
-- 候補の表示数は 15 です（ =vertico-count= ）。posframe の枠の幅は 2 です（ =vertico-posframe-border-width= ）。
-- =marginalia-align= は =right= です。注釈を右端に寄せます。この値は、 =marginalia= を導入する =leaf= が持ちます。
+- 候補の表示数は 15 です（ =vertico-count= ）。posframe の枠の太さは 2 です（ =vertico-posframe-border-width= ）。
+- =marginalia-align= は =right= です。注釈を右端に寄せます。この値は、 =marginalia= を入れる =leaf= が持ちます。
   =completion-icons= には置きません。
-- ファイル名補完は =vertico-directory= で操作します。
+- ファイル名の補完は =vertico-directory= で操作します。
 
 | キー | 動作 |
 |------|------|
-| =RET= | ディレクトリの上では、そのディレクトリへ入る |
-| =DEL= | ディレクトリの区切りの直後なら、パスを 1 階層戻る |
-| =M-DEL= | 単語（パスの 1 階層）ごと戻る |
+| =RET= | ディレクトリの上では、そのディレクトリに入る |
+| =DEL= | ディレクトリの区切りのすぐあとなら、パスを 1 階層戻る |
+| =M-DEL= | 単語（パスの 1 階層）ごとに戻る |
 
   =~/= や =/= を打ち直したときは、入力済みのパスを =vertico-directory-tidy= が捨てます。
 
-- 入力の再開と中断は、 =vertico-repeat= と =vertico-suspend= で行います（どちらも vertico 同梱）。
-  キーの刻印は、 =M= が ⌥（Option）です。大文字なので Shift も押します。
+- 入力のやり直しと一時中断は、 =vertico-repeat= と =vertico-suspend= で行います（どちらも vertico に付いています）。
+  キーの表記は、 =M= が ⌥（Option）です。大文字なので Shift も押します。
 
 | キー | 刻印 | 動作 |
 |------|------|------|
-| =M-R= | ⌥ + Shift + R | 直前のミニバッファの入力を再開する（ =vertico-repeat= ） |
-| =M-S= | ⌥ + Shift + S | ミニバッファを中断し、あとで戻れるようにする（ =vertico-suspend= ） |
-| =M-N= / =M-P= | ⌥ + Shift + N / P | ミニバッファの中で、再開する入力の履歴を次 / 前へ進める |
+| =M-R= | ⌥ + Shift + R | 直前のミニバッファの入力をやり直す（ =vertico-repeat= ） |
+| =M-S= | ⌥ + Shift + S | ミニバッファをいったん止めて、あとで戻れるようにする（ =vertico-suspend= ） |
+| =M-N= / =M-P= | ⌥ + Shift + N / P | ミニバッファの中で、やり直す入力の履歴を次 / 前へ進める |
 
-  中断には、ミニバッファの再帰（ =enable-recursive-minibuffers= ）が要るので、 =mb-depth= の =leaf= で有効にしています。
+  一時中断には、ミニバッファの入れ子（ =enable-recursive-minibuffers= ）が要るので、 =mb-depth= の =leaf= で有効にしています。
   入れ子の深さは =minibuffer-depth-indicate-mode= で表示します。
 
 #+NAME: completion-vertico
@@ -329,17 +329,17 @@ orgx 以降には依存できません。
 :header-args:emacs-lisp: :tangle ../lisp/features/completion-consult.el
 :END:
 
-検索と、定義への移動を、候補つきで行うための Consult の設定です。割り当てのほとんどは =ui-keys.el= の
-leader にあり、ここでは Consult 自身の挙動と、 =consult-dir= のキーを決めます。
+検索や、定義への移動を、候補を見ながら行うための Consult の設定です。キーの割り当てのほとんどは =ui-keys.el= の
+leader にあり、ここでは Consult 自身の動きと、 =consult-dir= のキーを決めます。
 
 - *xref の候補表示* — =xref-show-xrefs-function= と =xref-show-definitions-function= を =consult-xref= にします。
-  定義や参照が複数あるとき、候補をプレビューつきで選べます。
-- *プレビューの遅延* — =consult-preview-key= は =(:debounce 0.4 any)= です。候補を動かすたびにプレビューが走ると
-  重いので、0.4 秒止まってから表示します。
+  定義や参照が複数あるとき、プレビューを見ながら選べます。
+- *プレビューを少し待つ* — =consult-preview-key= は =(:debounce 0.4 any)= です。候補を動かすたびにプレビューを出すと
+  重いので、0.4 秒止まってから出します。
 - *絞り込みのキー* — =consult-narrow-key= は =<= です。Consult のコマンドの中で =<= を押してから、
   種類のキーを押すと、候補を種類で絞り込めます。
-- *レジスタのプレビュー* — =register-preview-delay= は 0.5 秒で、整形に =consult-register-format= を使います。
-- *consult-dir* — =C-x C-d= で、プロジェクトやブックマークのディレクトリへ移れます（組み込みの =list-directory= を
+- *レジスタのプレビュー* — =register-preview-delay= は 0.5 秒で、整形には =consult-register-format= を使います。
+- *consult-dir* — =C-x C-d= で、プロジェクトやブックマークのディレクトリに移れます（組み込みの =list-directory= を
   置き換えます）。ミニバッファの中では、 =C-x C-d= でディレクトリの一覧、 =C-x C-j= でそこからのファイル選択です。
 
 #+begin_src emacs-lisp
@@ -397,27 +397,27 @@ leader にあり、ここでは Consult 自身の挙動と、 =consult-dir= の�
 :header-args:emacs-lisp: :tangle ../lisp/features/completion-embark.el
 :END:
 
-候補（やバッファの中の対象）に対して、文脈に合った操作を選んで実行するための Embark の設定です。
-Consult と組み合わせて、検索結果の一括編集まで繋ぎます。
+候補（やバッファの中の対象）に対して、状況に合った操作を選んで実行するための Embark の設定です。
+Consult と組み合わせて、検索結果をまとめて直すところまでつなぎます。
 
 *キー*
 
 | キー | コマンド | 用途 |
 |------|----------|------|
 | =s-/= | =embark-act= | 対象に対する操作を選ぶ |
-| =s-;= | =embark-dwim= | 対象の既定の操作を実行する |
+| =s-;= | =embark-dwim= | 対象の標準の操作を実行する |
 | =C-<f2>= | =embark-bindings= | 今のバッファのキーバインドを一覧する |
 
-これらは Embark 固有のコマンドなので、汎用の =ui-keys.el= ではなく、ここで割り当てます。
+これらは Embark 専用のコマンドなので、汎用の =ui-keys.el= ではなく、ここで割り当てます。
 
 *設計のポイント*
 
-- =prefix-help-command= を =embark-prefix-help-command= にします。 =C-x= などの接頭辞のあとに =C-h= を押すと、
-  そのキーマップのコマンドを、候補つきで選べます。
+- =prefix-help-command= を =embark-prefix-help-command= にします。 =C-x= などの頭のキーのあとに =C-h= を押すと、
+  そのキーマップのコマンドを、候補から選べます。
 - =embark-consult= を読み込むと、 =embark-collect= のバッファで =consult-preview-at-point-mode= が有効になり、
   集めた候補のプレビューが、ポイントの位置で出ます。
-- *検索結果の一括編集* — =wgrep= を導入しています。 =consult-ripgrep= などの結果を =embark-export= で =grep-mode= の
-  バッファに書き出し、 =C-c C-p= で編集を始め、 =C-c C-c= ですべてのファイルへ反映します。
+- *検索結果をまとめて直す* — =wgrep= を入れています。 =consult-ripgrep= などの結果を =embark-export= で =grep-mode= の
+  バッファに書き出し、 =C-c C-p= で編集を始め、 =C-c C-c= ですべてのファイルに反映します。
 
 #+begin_src emacs-lisp
   ;;; completion-embark.el --- Embark のアクション -*- lexical-binding: t; -*-
@@ -480,33 +480,33 @@ Consult と組み合わせて、検索結果の一括編集まで繋ぎます。
 =window-setup-hook= で 1 回だけ、Corfu、popupinfo、history、kind-icon、Cape を有効にします
 （ =completion-corfu--init= ）。このとき、 =completion-at-point-functions= の先頭に =cape-elisp-symbol= 、
 =cape-file= 、 =cape-dabbrev= をこの順で足します。足し方は 1 回の =setq= と =append= で、優先順位（ elisp のシンボル、
-ファイル、 dabbrev 、既存の並び）を明示します。
+ファイル、 dabbrev 、もとからある並び）をはっきりさせます。
 
 *設定*
 
 - =corfu-auto= は =t= で、入力するとポップアップが自動で出ます。 =corfu-cycle= も =t= で、候補の端から反対側へ回ります。
 - =tab-always-indent= は =complete= です。 =TAB= は、インデントできるときはインデントし、すでに整っているときは補完します。
-- =corfu-popupinfo= は、選択中の候補のドキュメントを横に表示します。遅延は =(0.5 . 0.2)= です（最初の表示まで 0.5 秒、
+- =corfu-popupinfo= は、選んでいる候補の説明を横に表示します。待ち時間は =(0.5 . 0.2)= です（最初の表示まで 0.5 秒、
   候補を替えたあとは 0.2 秒）。
-- =corfu-history= は、選んだ候補を、次回から上位に出します。ただし履歴は =savehist-additional-variables= に載せません
-  （ =core-history= が、Emacs 31 の履歴ファイルのマージを生かすため、ユーザー変数を足さない方針のため）。
-  このため、候補の履歴は、そのセッションの中だけで効きます。
+- =corfu-history= は、選んだ候補を、次からは上のほうに出します。ただし履歴は =savehist-additional-variables= に載せません
+  （ =core-history= が、Emacs 31 の履歴ファイルのマージを生かすために、ユーザー変数を足さない方針だからです）。
+  そのため、候補の履歴は、そのセッションの中だけで効きます。
 - =kind-icon= は、候補の種類（関数、変数など）のアイコンを、マージンに出します。
 
 *端末（ emacs -nw ）*
 
-Corfu のポップアップは子フレームなので、端末では使えません。端末のフレームの初期化（ =tty-setup-hook= ）のとき、
-=corfu-terminal= で描きます。 =corfu-terminal-mode= は、フレームごとに切り替えられない大域のモードなので、
-デーモンでは有効にしません（グラフィカルなフレームのポップアップを壊さないため）。
+Corfu のポップアップは子フレームなので、端末ではそのまま使えません。端末のフレームの初期化（ =tty-setup-hook= ）のときに、
+=corfu-terminal= で描きます。 =corfu-terminal-mode= は、フレームごとには切り替えられない全体のモードなので、
+デーモンでは有効にしません（グラフィカルなフレームのポップアップを壊さないためです）。
 
 *Emacs 31 のインライン表示（ completion-preview ）*
 
-ポップアップを開かずに、いちばん上の候補を、ポイントの先にゴーストテキストで出します。Emacs 31 以上でだけ有効です。
+ポップアップを開かずに、いちばん上の候補を、ポイントの先にうすい文字で見せます。Emacs 31 以上でだけ有効です。
 
 - =prog-mode= と =org-mode= で有効にします。3 文字以上のシンボルから出ます（ =completion-preview-minimum-symbol-length= ）。
-- 並べ替えの関数を Corfu と共有します。プレビューの候補が、いつも Corfu が最初に挿入する候補と一致します。
-  Corfu が並べ替えの関数を持たないときは、Emacs の既定のままにします。
-- =vterm= 、 =eshell= 、 =comint= 、 =term= のバッファでは、プロセスの出力と衝突するので、出しません。
+- 並べ替えの関数を Corfu と共有します。プレビューの候補は、いつも Corfu が最初に挿入する候補と同じになります。
+  Corfu が並べ替えの関数を持っていないときは、Emacs の既定のままにします。
+- =vterm= 、 =eshell= 、 =comint= 、 =term= のバッファでは、プロセスの出力とぶつかるので、出しません。
 - 候補の切り替えは =M-n= と =M-p= です。
 
 #+NAME: completion-corfu
@@ -660,12 +660,12 @@ Corfu のポップアップは子フレームなので、端末では使えま�
 :header-args:emacs-lisp: :tangle ../lisp/features/completion-icons.el
 :END:
 
-ibuffer と、補完の注釈に、nerd-icons のアイコンを足します。見た目だけのモジュールで、補完の動作は変えません。
+ibuffer と、補完の注釈に、nerd-icons のアイコンを足します。見た目だけのモジュールで、補完の動きは変えません。
 
 - =ibuffer= のバッファで、 =nerd-icons-ibuffer-mode= を有効にします。
 - =marginalia-mode= を有効にしたとき、 =nerd-icons-completion-marginalia-setup= が呼ばれ、Vertico の候補の注釈に、
   ファイルやバッファの種類のアイコンが付きます。
-- =marginalia-align= は、ここでは設定しません。 =marginalia= を導入する =completion-vertico= の =leaf= が持ちます。
+- =marginalia-align= は、ここでは設定しません。 =marginalia= を入れる =completion-vertico= の =leaf= が持ちます。
 
 #+begin_src emacs-lisp
   ;;; completion-icons.el --- 補完 UI 用アイコン -*- lexical-binding: t; -*-
@@ -723,12 +723,12 @@ ibuffer と、補完の注釈に、nerd-icons のアイコンを足します。�
 | ielm、comint | 既存の並びに、 dabbrev を足す | =completion--repl-capfs= |
 
 どの並びも =completion--set-capfs= が、 =completion-at-point-functions= にバッファローカルに設定します。重複は取り除き
-（最初に出てきたものが勝つ）、フックが複数回走っても、結果が変わらないようにしています。
+（最初に出てきたものが勝ちます）、フックが何回走っても、結果が変わらないようにしています。
 
 *カテゴリ別のスタイル*
 
 =completion-category-overrides= は、このモジュールだけが持ちます（ =setopt= で設定）。 =completion-core= で決めた
-orderless を、カテゴリごとに調整します。
+orderless を、カテゴリごとに微調整します。
 
 | カテゴリ | スタイル |
 |----------|----------|
@@ -739,14 +739,14 @@ orderless を、カテゴリごとに調整します。
 *Eglot との合流*
 
 Eglot が管理するバッファでは、Eglot の候補（ =eglot-completion-at-point= ）に =cape-dabbrev= を合流させます
-（ =completion--eglot-capfs= 。 =cape-capf-super= を使う）。 =eglot-managed-mode-hook= は、有効にするときと
-無効にするときの両方で走るので、Eglot が手を離したときは、合流した CAPF を外して、元に戻します。
+（ =completion--eglot-capfs= 。 =cape-capf-super= を使います）。 =eglot-managed-mode-hook= は、有効にするときと
+無効にするときの両方で走るので、Eglot が手を離したときは、合流させた CAPF を外して、元に戻します。
 
-*なぜ、静的な並びは合流させないのか*
+*なぜ、決まった並びは合流させないのか*
 
 elisp、text、org、shell の並びは、 =cape-capf-super= で 1 つにまとめません。 =cape-capf-super= は、補完の開始位置が
-違う CAPF を合流できません（ファイルや TeX は、シンボルと開始位置が違います）。まとめると、ファイルの補完が黙って
-落ちます。Eglot と dabbrev は同じ開始位置で補うので、合流させても失うものがありません。
+ちがう CAPF を合流できません（ファイルや TeX は、シンボルと開始位置がちがいます）。まとめてしまうと、ファイルの補完が黙って
+消えます。Eglot と dabbrev は同じ開始位置で補うので、合流させても失うものがありません。
 
 #+begin_src emacs-lisp
   ;;; completion-capf.el --- モード別 CAPF 設定 -*- lexical-binding: t; -*-
@@ -870,47 +870,47 @@ elisp、text、org、shell の並びは、 =cape-capf-super= で 1 つにまと�
 
 ** completion-org-src.el — Org SRC Block Completion
 
-Org のソースブロックの中でも、その言語に応じた補完がほしい。この要求に応えるのがここです。
+Org のソースブロックの中でも、その言語に合った補完がほしい。その願いに応えるのが、このモジュールです。
 
 [[file:../svg/07_capf_dispatch.svg]]
 
-*どうやって言語を判定しているか*
+*どうやって言語を見分けているか*
 
-=org-edit-special= で開く編集バッファは、その言語自身のメジャーモード（ =python-mode= など）を持ちます。
-=org-src-mode-hook= で =derived-mode-p= によってそのモードを判定し、Python ブロックには Python の補完が、
-Elisp ブロックには Elisp の補完が適用されます。
+=org-edit-special= で開く編集バッファは、その言語自身のメジャーモード（ =python-mode= など）を持っています。
+=org-src-mode-hook= で =derived-mode-p= を使ってそのモードを調べ、Python のブロックには Python の補完を、
+Elisp のブロックには Elisp の補完を使います。
 
 *4 つの関数の分担と、登録順の意味*
 
-以前は 4 つのファイルに分けていましたが、どれも =org-src-mode-hook= に 1 つずつ関数を足すだけの小さな
-モジュールで、公開するシンボルもありません。そこで 1 つのファイルにまとめ、責務は関数ごとに分けています。
+以前は 4 つのファイルに分けていましたが、どれも =org-src-mode-hook= に関数を 1 つずつ足すだけの小さな
+モジュールで、外に出すシンボルもありません。そこで 1 つのファイルにまとめ、役割は関数ごとに分けています。
 
-- =completion--org-src-capfs= — 編集バッファのモード判定と CAPF スタックの選択（汎用）
-- =completion--org-src-lang-capfs= — shell / SQL / Python の言語ごとの CAPF 選択
-- =completion--org-src-corfu-setup= — corfu の遅延と接頭辞（バッファローカル）
-- =completion--org-src-orderless-setup= — orderless のカテゴリ別スタイル（バッファローカル）
+- =completion--org-src-capfs= — 編集バッファのモードを調べて、CAPF の並びを選ぶ（汎用）
+- =completion--org-src-lang-capfs= — shell / SQL / Python の言語ごとに CAPF を選ぶ
+- =completion--org-src-corfu-setup= — corfu の待ち時間と、補完を始める文字数（バッファローカル）
+- =completion--org-src-orderless-setup= — orderless のカテゴリごとのスタイル（バッファローカル）
 
-=add-hook= は関数をフックの先頭へ足すので、実行順は登録の逆になります。このファイルでは、汎用、言語別、
-corfu、orderless の順に登録しているため、実行順は orderless、corfu、言語別、汎用です。言語別のスタックが
-汎用より先に設定され、後から走る汎用の =completion--set-capfs= が重複を除くので、言語別の並びが保たれます。
-*登録の並びを入れ替えないでください。*
+=add-hook= は関数をフックの先頭に足すので、実行される順番は、登録した順の逆になります。このファイルでは、汎用、言語別、
+corfu、orderless の順に登録しているので、実行は orderless、corfu、言語別、汎用の順です。言語別の並びが
+汎用より先に設定され、あとから走る汎用の =completion--set-capfs= が重複を取り除くので、言語別の並びが残ります。
+*登録の順番を入れ替えないでください。*
 
 *登録された関数と、設定される値*
 
 | 関数 | 設定するもの |
 |------|--------------|
-| =completion--org-src-capfs= | 派生元のモードで、並びを選ぶ（ elisp → elisp 用、 prog → prog 用、ほかは text 用） |
-| =completion--org-src-lang-capfs= | shell は「ファイル、 dabbrev 」、SQL は「 dabbrev 、ファイル」、Python は「既存の並びに、ファイル、 dabbrev を足す」 |
+| =completion--org-src-capfs= | もとのモードで、並びを選ぶ（ elisp → elisp 用、 prog → prog 用、ほかは text 用） |
+| =completion--org-src-lang-capfs= | shell は「ファイル、 dabbrev 」、SQL は「 dabbrev 、ファイル」、Python は「もとからある並びに、ファイル、 dabbrev を足す」 |
 | =completion--org-src-corfu-setup= | =corfu-auto= を =t= 、 =corfu-auto-delay= を 0.1 秒、 =corfu-auto-prefix= を 1 、 =corfu-cycle= を =nil= |
-| =completion--org-src-orderless-setup= | カテゴリ別のスタイル（ symbol 、 keyword 、 function 、 variable は orderless 。 file は basic と partial-completion 。 dabbrev は basic ） |
+| =completion--org-src-orderless-setup= | カテゴリごとのスタイル（ symbol 、 keyword 、 function 、 variable は orderless 。 file は basic と partial-completion 。 dabbrev は basic ） |
 
-どれも =org-src-mode-hook= に登録され、ソースブロックの編集バッファの中だけに効きます。
+どれも =org-src-mode-hook= に登録され、ソースブロックの編集バッファの中だけで効きます。
 
 *バッファローカルに設定する理由*
 
-コーディング規則 6 は、 =defcustom= の変数には =setopt= を使うと定めています。ただし、規則 6 は大域の設定に
-適用されるもので、ここは、ソースブロックの編集バッファの中だけに、グローバルな値に影響を与えずに上書きしたい
-場面です。 =setopt= にはバッファローカル版がないので、 =setq-local= が唯一の正しい形です。大域の
+コーディング規則 6 は、 =defcustom= の変数には =setopt= を使うと決めています。ただし規則 6 が対象にするのは全体の設定です。
+ここは、ソースブロックの編集バッファの中だけで、全体の値には手を付けずに上書きしたい場面です。
+=setopt= にはバッファローカル版がないので、 =setq-local= がいちばん正しい書き方です。全体の
 =completion-category-overrides= を持つのは、 =completion-capf= です。
 
 #+NAME: completion-org-src-el
@@ -1026,30 +1026,30 @@ corfu、orderless の順に登録しているため、実行順は orderless、c
 
 ** completion-lsp.el — Eglot Lifecycle Cleanup
 
-プロジェクトを切り替えたときに、不要になった Eglot サーバを止めるモジュールです。
+プロジェクトを切り替えたときに、いらなくなった Eglot サーバを止めるモジュールです。
 
-=find-file-hook= と =project-switch-project-hook= で現在のプロジェクトのルートを調べ、前回と変わっていれば、
-前のルート配下で動いている Eglot サーバを停止します。Eglot の公開 API（ =eglot-managed-buffers= 、
-=eglot-current-server= 、 =eglot-shutdown= ）だけを使い、 =eglot--project= は =fboundp= で守っています。
+=find-file-hook= と =project-switch-project-hook= で今のプロジェクトのルートを調べ、前回と変わっていれば、
+前のルートの下で動いている Eglot サーバを止めます。使うのは Eglot の公開 API（ =eglot-managed-buffers= 、
+=eglot-current-server= 、 =eglot-shutdown= ）だけで、 =eglot--project= は =fboundp= で守っています。
 
-補完用の CAPF 関数（ =eglot-completion-at-point= など）はここでは追加しません。それらは Eglot 自身が
-接続したバッファで登録します。lsp-mode には対応しません。
+補完用の CAPF 関数（ =eglot-completion-at-point= など）は、ここでは足しません。それらは Eglot 自身が、
+接続したバッファで登録します。lsp-mode には対応していません。
 
 *設定と動作*
 
 - =completion-lsp-enable-p= （既定は =t= ）を =nil= にすると、この処理全体を止められます。
 - =completion-lsp-on-project-switch= が、ファイルを開くたび（ =find-file-hook= ）と、プロジェクトを切り替えるたび
-  （ =project-switch-project-hook= ）に、プロジェクトのルートを調べます。前回のルートと違えば、前回のルート配下の
-  サーバを探して停止します。
-- 停止の対象は、 =eglot-managed-buffers= から集めたサーバのうち、サーバのルートが前回のルート配下にあるものです。
-  同じサーバは 1 回しか止めません。停止に失敗しても、メッセージを出すだけで、処理は続けます。
+  （ =project-switch-project-hook= ）に、プロジェクトのルートを調べます。前回のルートと違っていれば、前回のルートの下の
+  サーバを探して止めます。
+- 止める対象は、 =eglot-managed-buffers= から集めたサーバのうち、サーバのルートが前回のルートの下にあるものです。
+  同じサーバは 1 回しか止めません。止めるのに失敗しても、メッセージを出すだけで、処理は続けます。
 
 *注意*
 
-- TRAMP のバッファ（リモートのファイル）は、対象外です。 =project-current= が、 =find-file= のたびにリモートの
-  ホストでコマンドを実行してしまうためです。リモートのバッファは、記録しているルートも変えません。
+- TRAMP のバッファ（リモートのファイル）は、対象にしません。 =project-current= が、 =find-file= のたびにリモートの
+  ホストでコマンドを実行してしまうからです。リモートのバッファでは、記録しているルートも変えません。
 - Eglot の内部の変数（ =eglot--servers= ）は使いません。 =eglot--project= は内部の関数ですが、 =fboundp= で守って、
-  Emacs のバージョンの差に備えています。
+  Emacs のバージョンのちがいに備えています。
 
 #+begin_src emacs-lisp
   ;;; completion-lsp.el --- LSP ライフサイクルの後始末 -*- lexical-binding: t; -*-

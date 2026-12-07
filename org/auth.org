@@ -8,46 +8,46 @@
 #+PROPERTY: header-args :results silent :exports code :mkdirp yes :padline no :tangle no
 #+PROPERTY: header-args:emacs-lisp :lexical t :noweb no-export :mkdirp yes :comments no
 
-auth 層（シークレット、auth-source）のモジュールの正本です。
+auth 層（パスワードや API キーなどの秘密情報と、それを探す仕組みの auth-source）のモジュールは、このファイルで管理しています。
 tangle 先は =README.org= と同じ =.emacs.d/= からの相対パス（ =../= 付き）です。
-全体の設計と索引は =../README.org= にあります。説明とコードは、各節の中に同居させています。
+全体の設計と索引は =../README.org= にあります。説明とコードは、各節にまとめて置いています。
 
 * auth 層
 :PROPERTIES:
 :CUSTOM_ID: authx-modules
 :END:
 
-auth 層は、認証と、資格情報の置き場の層です。 =early-init → core → ui → auth → completion → orgx → vcs → dev → utils → personal= の
-並びで、ui の次、completion の前にあります。この層より上位の層（completion 以降）には依存しません。
+auth 層は、認証と、パスワードや API キーの置き場を受け持つ層です。ロード順は =early-init → core → ui → auth → completion → orgx → vcs → dev → utils → personal= で、
+ui の次、completion の前に来ます。この層は、後ろの層（completion 以降）には頼りません。
 
 *構成*
 
-| モジュール | 責務 |
+| モジュール | 役割 |
 |------------|------|
-| =auth-core= | 認証の基盤。 EasyPG（暗号化ファイル）と、 pass による auth-source を有効にする |
-| =auth-gpg= | =~/.authinfo.gpg= と GPG まわりのポリシー。暗号化したストアを、平文より先に参照する |
-| =auth-keychain= | macOS の Keychain を、 auth-source に加える |
+| =auth-core= | 認証の土台。 EasyPG（暗号化ファイルの読み書き）と、 pass 経由の auth-source を使えるようにする |
+| =auth-gpg= | =~/.authinfo.gpg= と GPG まわりの決まりごと。暗号化したファイルを、平文のファイルより先に探す |
+| =auth-keychain= | macOS の Keychain を、 auth-source の探し先に加える |
 
-ロード順は、上の表の順です（ =lisp/modules.el= の =my:modules= ）。
+ロードされる順番は、上の表のとおりです（ =lisp/modules.el= の =my:modules= ）。
 
-*資格情報を探す順序*
+*資格情報を探す順番*
 
 =auth-source= は、 =auth-sources= の先頭から順に探します。この層は、次の順に並べます。
 
 + =~/.authinfo.gpg= （GPG で暗号化。 =auth-gpg= が管理）
-+ =~/.authinfo= （平文のフォールバック。存在するときだけ。 =auth-gpg= が管理）
-+ macOS の Keychain（ =auth-keychain= が、有効なときだけ、末尾に足す）
++ =~/.authinfo= （平文のフォールバック。あるときだけ。 =auth-gpg= が管理）
++ macOS の Keychain（ =auth-keychain= が、有効なときだけ、最後に足す）
 
-暗号化したストアが、常に優先されます。そこにない資格情報だけが、あとの経路から拾われます。
+暗号化したファイルが、いつも先に調べられます。そこに無い資格情報だけが、あとの探し先から見つかります。
 
 *この層の方針*
 
-- *任意で、静かに引く* — 必要な外部ツール（ =gpg= 、 =pass= ）がないときは、何もせず、エラーにしません。
-- *診断のコマンドを持つ* — 「キーを書いたのに認識されない」とき、原因がどこにあるかを調べるためです。
-  =auth-source-search= は、 =:host= や =:user= が合わないとき、エラーにせず、何も返さないためです。
+- *あれば使い、無ければ黙っている* — 必要な外部ツール（ =gpg= 、 =pass= ）が無いときは、何もせず、エラーにもしません。
+- *原因を調べるコマンドがある* — 「キーを書いたのに認識されない」とき、どこが悪いのかを調べるためです。
+  =auth-source-search= は、 =:host= や =:user= が合わないとき、エラーを出さずに、何も返さないからです。
   =M-x my/auth-gpg-verify= と =M-x my/auth-keychain-verify= が、そのためのコマンドです。
-- *この層は、資格情報の取り出しを持たない* — API キーを実際に探して使う処理は、personal 層（ =personal-credentials= ）にあります。
-  この層は、置き場を整え、診断するところまでです。
+- *資格情報の取り出しは、この層ではしない* — API キーを実際に探して使う処理は、personal 層（ =personal-credentials= ）にあります。
+  この層がするのは、置き場を整えることと、調べるところまでです。
 
 
 * auth-core.el
@@ -56,14 +56,14 @@ auth 層は、認証と、資格情報の置き場の層です。 =early-init �
 :header-args:emacs-lisp: :tangle ../lisp/features/auth-core.el
 :END:
 
-認証の基盤です。 =after-init-hook= で、次の 3 つを行います。
+認証の土台になるモジュールです。 =after-init-hook= で、次の 3 つを行います。
 
-- *環境変数の確認* — =GPG_KEY_ID= が設定されているかを確かめます。なければ警告を出します（ =auth-core-check-env= ）。
-- *EasyPG* — =epa-file= を有効にします。 =.gpg= のファイルを、透過的に暗号化と復号します。
+- *環境変数の確認* — =GPG_KEY_ID= が設定されているかを確かめます。無ければ警告を出します（ =auth-core-check-env= ）。
+- *EasyPG* — =epa-file= を有効にします。 =.gpg= のファイルを、意識せずに暗号化・復号できるようになります。
 - *pass* — =auth-source-pass= を有効にします。 =pass= の実行ファイルがあるときだけです。
 
-必要な外部ツールがあるときだけ有効になる、任意の設定です。 =auth-core-enable-p= を =nil= にすると、この 3 つを、まとめて止められます。
-=auth-gpg= と =auth-keychain= は、この後にロードされます。 =epa-file= が先に有効になっている必要があるためです。
+必要な外部ツールがあるときだけ働く、おまけの設定です。 =auth-core-enable-p= を =nil= にすると、この 3 つをまとめて止められます。
+=auth-gpg= と =auth-keychain= は、このあとにロードされます。 =epa-file= が先に有効になっている必要があるからです。
 
 #+begin_src emacs-lisp
   ;;; auth-core.el --- 認証ポリシー -*- lexical-binding: t; -*-
@@ -139,7 +139,7 @@ auth 層は、認証と、資格情報の置き場の層です。 =early-init �
 
 ** auth-gpg.el — Design Notes
 
-=~/.authinfo.gpg= と GPG/EasyPG まわりのポリシーを、ここ一箇所に集約しています。
+=~/.authinfo.gpg= と GPG/EasyPG まわりの決まりごとを、ここ一箇所にまとめています。
 
 [[file:../svg/06_auth_resolution.svg]]
 
@@ -147,46 +147,45 @@ auth 層は、認証と、資格情報の置き場の層です。 =early-init �
 
 | 変数 | 既定 | 意味 |
 |------|------|------|
-| =auth-gpg-file= | =~/.authinfo.gpg= | 主の、GPG で暗号化した netrc 形式のストア |
-| =auth-gpg-fallback-file= | =~/.authinfo= | 平文のフォールバック。暗号化したストアのあとに参照する。本物の秘密は書かない |
-| =auth-gpg-prefer-encrypted= | =t= | =t= のとき、暗号化したストアを =auth-sources= の先頭に置き、平文のフォールバックをその次に置く |
-| =auth-gpg-services= | Anthropic の API | =~/.authinfo.gpg= にあるはずのエントリの、正式な一覧。検証のコマンドが使う |
+| =auth-gpg-file= | =~/.authinfo.gpg= | メインの、GPG で暗号化した netrc 形式のファイル |
+| =auth-gpg-fallback-file= | =~/.authinfo= | 平文の予備のファイル。暗号化したファイルのあとに調べる。本物の秘密は書かない |
+| =auth-gpg-prefer-encrypted= | =t= | =t= のとき、暗号化したファイルを =auth-sources= の先頭に、平文の予備をその次に置く |
+| =auth-gpg-services= | Anthropic の API | =~/.authinfo.gpg= に入っているはずのエントリの一覧。検証のコマンドが使う |
 
-責務は 3 つです。
+このモジュールの役割は 3 つです。
 
-1. 暗号化された資格情報ストアが、平文のフォールバックより先に参照されるよう =auth-source= の
-   バックエンドを設定する
-2. =my/auth-gpg-verify= を提供する — どのキーが存在し、どれが欠けているかを検査し、復号した
-   シークレットの先頭 4 文字だけを表示する診断コマンド
-3. =my/auth-gpg-init-template= を提供する — =~/.authinfo.gpg= の雛形を書き出し、 =GPG_KEY_ID= の鍵で
+1. 暗号化した資格情報のファイルが、平文の予備より先に調べられるよう、 =auth-source= の
+   設定を整える
+2. =my/auth-gpg-verify= を用意する — どのキーがあって、どれが足りないかを調べ、復号した
+   秘密の先頭 4 文字だけを見せる、診断用のコマンド
+3. =my/auth-gpg-init-template= を用意する — =~/.authinfo.gpg= のひな形を書き出し、 =GPG_KEY_ID= の鍵で
    暗号化するコマンド
 
-ロード順は =auth-core= （ =epa-file= を有効化する）の後です。 =auth= より上位のいかなる層にも
-依存してはいけません。
+ロードされるのは =auth-core= （ =epa-file= を有効にする）のあとです。 =auth= より後ろの層には、
+頼ってはいけません。
 
 *必要なエントリ*
 
-=~/.authinfo.gpg= には次の形式で書きます。
+=~/.authinfo.gpg= には、次の形で書きます。
 
 #+begin_example
 # Anthropic Claude API
 machine api.anthropic.com login apikey password sk-ant-<your-key>
 #+end_example
 
-*ハマりどころ — login フィールドの一致*
+*ハマりどころ — login 欄が合っているか*
 
-各エントリの =login= は、 =dev-ai.el= や =auth-gpg-services= 内の =auth-source-search= 呼び出しの
-=:user= 引数と *厳密に* 一致していなければなりません。
+各エントリの =login= は、 =dev-ai.el= や =auth-gpg-services= の中にある =auth-source-search= 呼び出しの
+=:user= と、 *一字一句そろえて* ください。
 
-厄介なのは、不一致でもエラーにならないことです。 =auth-source-search= は黙って何も返しません。
-「キーは書いたのに認識されない」というときは、まずここを疑ってください。 =my/auth-gpg-verify= が
+やっかいなのは、合っていなくてもエラーにならないことです。 =auth-source-search= は、何も言わずに空っぽを返します。
+「キーは書いたのに認識されない」ときは、まずここを疑ってください。 =my/auth-gpg-verify= が
 役に立つのは、まさにこの場面です。
 
-*ファイル形式*
+*ファイルの形式*
 
-すべてのエントリは =machine= / =login= / =password= という netrc 形式で、 =auth-source= が
-そのまま解釈できます。ファイルは GPG で暗号化されている必要があり、EasyPG が初回アクセス時に
-透過的に復号します。
+どのエントリも =machine= / =login= / =password= という netrc 形式で、 =auth-source= がそのまま読めます。
+ファイルは GPG で暗号化しておく必要があります。EasyPG が、初めて読むときに自動で復号します。
 #+begin_src emacs-lisp
   ;;; auth-gpg.el --- ~/.authinfo.gpg の管理と検証 -*- lexical-binding: t; -*-
   ;;
@@ -417,26 +416,25 @@ machine api.anthropic.com login apikey password sk-ant-<your-key>
 
 | 変数 | 既定 | 意味 |
 |------|------|------|
-| =auth-keychain-enable= | =nil= | =t= のとき、macOS の Keychain を auth-source に足す。 personal 層が、このモジュールのロード前に設定する |
-| =auth-keychain-services= | Anthropic の API | =my/auth-keychain-verify= が確かめる、Keychain のエントリの一覧。 =auth-gpg-services= と同じ内容にして、2 つのバックエンドで、同じ状況が報告されるようにする |
+| =auth-keychain-enable= | =nil= | =t= のとき、macOS の Keychain を auth-source の探し先に足す。 personal 層が、このモジュールをロードする前に設定する |
+| =auth-keychain-services= | Anthropic の API | =my/auth-keychain-verify= が確かめる、Keychain のエントリの一覧。 =auth-gpg-services= と同じ内容にして、2 つのしくみが同じ状況を報告するようにする |
 
 
 ** auth-keychain.el — Design Notes
 
-macOS Keychain を =auth-source= に統合するモジュールです。これを入れておくと、システム
-キーチェーンに保存した資格情報を、 =auth-source-search= を使うすべてのパッケージから拾える
-ようになります。
+macOS の Keychain を =auth-source= につなぐモジュールです。これを入れておくと、システムの
+キーチェーンに保存した資格情報を、 =auth-source-search= を使うどのパッケージからも使えるようになります。
 
-純粋な auth 層のモジュールであり、 =ui= 、 =completion= 、 =orgx= 、 =vcs= 、 =dev= 、 =utils= 、
-=personal= のいずれにも依存しません。
+auth 層だけで完結するモジュールで、 =ui= 、 =completion= 、 =orgx= 、 =vcs= 、 =dev= 、 =utils= 、
+=personal= のどれにも頼りません。
 
 *macOS 以外では何もしない*
 
-macOS 以外のホストでは完全に不活性です。有効・無効の制御は personal 層が握っていて、本ファイルの
+macOS 以外のマシンでは、まったく動きません。オンとオフを決めるのは personal 層で、このファイルの
 ロード前に =auth-keychain-enable= を設定します。
 
-=personal/user.el= は =modules.el= が全モジュールを require するより前に =init.el= が読み込むので、
-=defcustom= の既定値はどのホストでも尊重され、personal 側の上書きもロード順を気にせず効きます。
+=personal/user.el= は、 =modules.el= が全モジュールを require するより前に =init.el= が読み込みます。
+そのため、 =defcustom= の既定値はどのマシンでも守られ、personal 側で上書きしても、ロード順を気にせず効きます。
 
 #+begin_quote
 *落とし穴（実機で踏んだ）— 独自バックエンドの無限再帰:* かつての実装は、
@@ -462,31 +460,31 @@ macOS 以外のホストでは完全に不活性です。有効・無効の制�
 組み込みバックエンドに委譲する形に置き換えました。
 #+end_quote
 
-*実装方針 — 組み込みの macOS Keychain バックエンドに委譲する*
+*実装の方針 — Emacs 組み込みの macOS Keychain バックエンドに任せる*
 
 Emacs 本体の =auth-source.el= には、 =macos-keychain-internet= と
 =macos-keychain-generic= の 2 種類があります。ここでは =macos-keychain-internet= を使います。
-理由は =:host= の意味づけにあります。
+理由は、 =:host= の扱いにあります。
 
 - =macos-keychain-internet= — =:host= が、そのまま =security find-internet-password -s HOST= の
-  =-s= （サービス名）に渡ります。 =auth-gpg--lookup-all= や =personal-credentials-anthropic-key= など、他の
-  auth-source バックエンドと同じ「 =:host= = 対象ホスト」という素直な意味づけです
-- =macos-keychain-generic= — =:host= は =-c HOST= （Keychain の「creator」フィールド）に
-  マップされ、 =-s= （サービス名）には代わりに =:port= を渡す必要があります。
-  他のコードが素直に =:host= を渡すと、 *サイレントに何も見つからない* 、はまりやすい罠です
+  =-s= （サービス名）に渡ります。 =auth-gpg--lookup-all= や =personal-credentials-anthropic-key= など、ほかの
+  auth-source バックエンドと同じ「 =:host= = 相手のホスト」という、素直な意味です
+- =macos-keychain-generic= — =:host= は =-c HOST= （Keychain の「creator」欄）に
+  割り当てられ、 =-s= （サービス名）には、代わりに =:port= を渡す必要があります。
+  ほかのコードが素直に =:host= を渡すと、 *何も言わずに見つからない* ので、つまずきやすい罠です
 
-このねじれ（ =auth-source-macos-keychain-search-items= 内の
-=(if keychain-generic "-c" "-s")= 分岐）があるので、Keychain エントリは
+この食い違い（ =auth-source-macos-keychain-search-items= の中の
+=(if keychain-generic "-c" "-s")= の分岐）があるので、Keychain のエントリは
 Internet Password として保存する必要があります。
 
 *Keychain エントリの形式*
 
-エントリは Internet Password として保存してください。対応関係は次のとおりです。
+エントリは Internet Password として保存してください。対応は次のとおりです。
 
-- =Account= フィールド → =auth-source-search= の =:user=
-- =Server= フィールド → =:host=
+- =Account= 欄 → =auth-source-search= の =:user=
+- =Server= 欄 → =:host=
 
-Keychain Access.app からでも作れますが、コマンドラインの方が確実です。
+Keychain Access.app からも作れますが、コマンドラインのほうが確実です。
 
 #+begin_example
 security add-internet-password \
@@ -495,7 +493,7 @@ security add-internet-password \
   -w "sk-ant-<your-key>"
 #+end_example
 
-確認は次のコマンドで行えます。
+確かめるには、次のコマンドを使います。
 
 #+begin_example
 security find-internet-password -s "api.anthropic.com" -a "apikey" -w
@@ -503,22 +501,22 @@ security find-internet-password -s "api.anthropic.com" -a "apikey" -w
 
 *auth-gpg との優先順位*
 
-=auth-keychain= は =auth-gpg= の実行後に =auth-sources= の末尾へ =macos-keychain-internet=
-シンボルを追加します。したがって参照される順序は次のとおりです。
+=auth-keychain= は、 =auth-gpg= が動いたあとで、 =auth-sources= の最後に =macos-keychain-internet=
+シンボルを足します。そのため、探す順番は次のとおりです。
 
 1. =~/.authinfo.gpg= （ =auth-gpg= が管理）
-2. =~/.authinfo= の平文フォールバック（存在する場合のみ。 =auth-gpg= が管理）
-3. macOS Keychain（組み込みバックエンド。本モジュールは有効化のみを担う）
+2. =~/.authinfo= の平文の予備（あるときだけ。 =auth-gpg= が管理）
+3. macOS Keychain（Emacs 組み込みのバックエンド。このモジュールは、有効にするだけ）
 
-つまり GPG 暗号化ストアが常に優先されます。 =~/.authinfo.gpg= に無い資格情報だけが、自動的に
-Keychain から拾われる、という関係です。 =auth-sources= の末尾に追加するため、 =dev-ai.el= の
-=:host= 検索などグローバルな =auth-source-search= 呼び出しからも、GPG に無ければ自動的に
-Keychain へフォールスルーします。
+つまり、GPG で暗号化したファイルが、いつも先です。 =~/.authinfo.gpg= に無い資格情報だけが、自動的に
+Keychain から見つかります。 =auth-sources= の最後に足すので、 =dev-ai.el= の
+=:host= 検索のような、全体に向けた =auth-source-search= 呼び出しでも、GPG に無ければ
+そのまま Keychain まで探しに行きます。
 
-*有効化と無効化*
+*オンとオフの切り替え*
 
-=modules.el= が require される前に、 =personal/device-darwin.el= （デバイス単位）で設定し、
-必要なら =personal/ac1965.el= （ログイン単位）で上書きします。後から読まれる方が勝ちます。
+=modules.el= が require される前に、 =personal/device-darwin.el= （マシンごと）で設定し、
+必要なら =personal/ac1965.el= （ログインごと）で上書きします。あとから読まれるほうが勝ちます。
 
 #+begin_example
   ;; personal/device-darwin.el — この macOS マシンで有効化する:
