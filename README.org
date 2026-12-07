@@ -1480,6 +1480,22 @@ git diff README.org   # 差分を確認してコミットする
   	  for f in "$$cache"/build-*-cache.el; do [ -f "$$f" ] && cp "$$f" "$$f.bak"; done; \
   	  $(EMACS_BATCH) -l "$(EARLY)" -l "$(INIT)" --eval "(straight-thaw-versions)"; rc=$$?; \
   	  for f in "$$cache"/build-*-cache.el.bak; do [ -f "$$f" ] && mv "$$f" "$${f%.bak}"; done; exit $$rc
+	@$(MAKE) --no-print-directory check-packages
+
+  # check-packages: versions/default.el にあるパッケージが、全部 clone されているかを調べる。
+  # clone に失敗しても straight は警告だけで進み、thaw は終了コード 0 で終わる。外部のサーバー
+  # （codeberg など）が落ちていると、足りないまま smoketest などが、起動のたびに clone を試みて待たされた。
+  # ネットワークには触れない。足りなければ名前を挙げ、make thaw のやり直しを促して失敗する。
+  .PHONY: check-packages
+  check-packages:
+	@lock="$(ROOT)/versions/default.el"; repos="$${XDG_CACHE_HOME:-$$HOME/.cache}/emacs/straight/repos"; \
+  	  test -f "$$lock" || exit 0; \
+  	  missing=$$(grep -o '^ *(*"[^"]*" \. "' "$$lock" | sed 's/^[ (]*"//; s/" \. "$$//' | while read -r n; do [ -d "$$repos/$$n" ] || echo "$$n"; done); \
+  	  if [ -n "$$missing" ]; then \
+  	    echo "[check-packages] clone されていないパッケージがあります（サーバーの不調で clone に失敗した可能性）:" >&2; \
+  	    echo "$$missing" | sed 's/^/  - /' >&2; \
+  	    echo "[check-packages] サーバーが戻ってから make thaw をやり直してください。" >&2; exit 1; \
+  	  fi; echo "[check-packages] ok"
 
   # ---- smoketest-daemon : デーモンモードのスモークテスト --------------------------------------
   # emacs --daemon で起動し、フレームを作る前後の状態を確かめる（グラフィカルなフレームが数秒出る）。
@@ -1545,7 +1561,7 @@ git diff README.org   # 差分を確認してコミットする
   # 止まり続けないよう、SMOKETEST_TIMEOUT 秒（既定 300）で打ち切って失敗にする（perl の監視役が kill する。Emacs は SIGALRM を自分で処理するので、alarm だけでは止まらない）。
   SMOKETEST_TIMEOUT ?= 300
   .PHONY: smoketest
-  smoketest:
+  smoketest: check-packages
 	@echo "[smoketest] init を読み込んで動作を確かめる (約 40 秒かかる) ..."
 	@err=$$(mktemp); out=$$(mktemp); \
   	  ROOT="$(ROOT)" perl -e '$$t = shift; $$p = fork; exec @ARGV unless $$p; $$SIG{ALRM} = sub { kill 9, $$p; waitpid $$p, 0; exit 124 }; alarm $$t; waitpid $$p, 0; exit $$? >> 8' $(SMOKETEST_TIMEOUT) $(EMACS_BATCH) -l "$(EARLY)" -l "$(INIT)" -l "$(ROOT)/scripts/smoketest.el" >"$$out" 2>"$$err"; rc=$$?; \
@@ -1583,7 +1599,7 @@ git diff README.org   # 差分を確認してコミットする
   # lint には入れず、ここでまとめる。
   # キーを入れる関数を足したのに一覧 SVG を作り直していない、といった食い違いを、コミット前に見つける。
   .PHONY: verify
-  verify: lint check-bytecomp check-cheatsheet smoketest
+  verify: check-packages lint check-bytecomp check-cheatsheet smoketest
 	@echo "[verify] all checks passed"
 
   # ---- lint : check-tangle + check-emphasis + check-cookies + check-fboundp-guards + check-modules + check-orphans +
@@ -2185,6 +2201,11 @@ make lint
 #+NAME: changelog
 #+begin_src text :tangle ChangeLog :comments no
 2026-12-07  YAMASHITA Takao  <tjy1965@gmail.com>
+
+	* README.org (Makefile の check-packages, thaw, smoketest, verify): versions/default.el にあるパッケージが、全部 clone
+	されているかを調べる check-packages を足した。thaw の最後と、smoketest、verify の最初に走る。codeberg が落ちていた
+	とき、clone に失敗しても thaw は終了コード 0 で終わり、そのあとの smoketest が、起動のたびに clone を試みて待たされた。
+	ネットワークには触れず、足りないパッケージの名前を挙げて失敗する。
 
 	* README.org (Makefile の smoketest): SMOKETEST_TIMEOUT 秒（既定 300）で Emacs を打ち切り、失敗にする。Emacs の開発版が、
 	子プロセスの終了を待つ箇所で戻らなくなったことが一度あり、再現はしていない。そのとき verify が止まり続けないようにする。
