@@ -960,14 +960,18 @@ tree-sitter が使えないビルドや、Emacs 31 未満では、実質的に�
 
 ** core-history.el — Session Persistence
 
-なぜ =:pre-setq= を使うのか
+なぜ =:preface= で =setq= するのか
 
-=:pre-setq= は =leaf= のマクロ展開時、つまりパッケージがロードされる前に評価されます。
-バッククォート + カンマの形式と組み合わせることで、 =no-littering-var-directory= を展開時に
-評価してパスを確定できます。
+保存先のパスは、パッケージがファイルを読みにいく前に決まっていなければなりません。順序が本質です。
+そこで、 =leaf= の =:preface= （パッケージのロードより前に、実行時に評価される）で =setq= します。
 
-保存先のパスは、パッケージがファイルを読みにいく前に決まっていなければなりません。ここでも
-やはり順序が本質です。
+=:pre-setq= にバッククォートとカンマで書く方法は使いません。 =leaf= は、その式を *マクロ展開のときに*
+評価するので、コンパイルした結果（ =.elc= と =.eln= ）に、コンパイル時のパスがそのまま埋め込まれます。
+また、 =make compile= や、デーモンの非同期 native-compile の子プロセスは、 =init.el= を読まないので、
+展開のときに =no-littering-var-directory= が存在せず、 =Symbol's value as variable is void= で
+コンパイルが失敗します（そのファイルは =.eln= にならず、byte-code のまま動く）。
+バッククォートなしの =((変数 . (concat ...)))= も使えません。 =leaf= が、 =concat= などを変数名と取り違えて
+=nil= を代入してしまいます。
 
 なぜ =emacs-startup-hook= でまとめて有効化するのか
 
@@ -1023,26 +1027,30 @@ save-place、recentf、savehist の 3 つは、 =emacs-startup-hook= でまと�
 
   ;; バイトコンパイル時の警告を避けるための宣言（実体は各パッケージ／ライブラリ側にある）。
   (defvar recentf-exclude)
+  (declare-function my/ensure-directory-exists "init")
+  (declare-function keyfreq-mode "keyfreq")
+  (declare-function keyfreq-autosave-mode "keyfreq")
 
   (eval-when-compile (require 'leaf))
 
   ;; save-place-file、recentf-save-file、recentf-max-saved-items は
   ;; defcustom である。コーディング規則では defcustom に setq ではなく setopt を
-  ;; 要求する。パスは実行時評価が必要なため、ここでは :pre-setq（パッケージのロード前に
-  ;; setq へ展開される）を用いる。これは同じモジュール内で savehist-file を扱う方法と
-  ;; 一貫している。
+  ;; 要求する。パスは実行時評価が必要で、パッケージのロード前に決めたいので、ここでは
+  ;; :preface の setq を用いる（leaf の :pre-setq は、バッククォートの式をマクロ展開時に評価し、
+  ;; コンパイル時のパスを .elc / .eln に埋め込んでしまう。展開時には変数が無く、エラーにもなる）。
+  ;; これは同じモジュール内で savehist-file を扱う方法と一貫している。
   (leaf saveplace :straight nil
-    :pre-setq
-    `((save-place-file . ,(concat no-littering-var-directory "saveplace")))
+    :preface
+    (setq save-place-file (concat no-littering-var-directory "saveplace"))
     :custom
     ;; Emacs 31: 位置情報の定期自動保存。このオプションはタイマーを設置するため、
-    ;; 必ず setopt（:custom）で設定し、setq / :pre-setq を使ってはならない。
+    ;; 必ず setopt（:custom）で設定し、setq / :preface を使ってはならない。
     ((save-place-autosave-interval . 300)))
 
   (leaf recentf :straight nil
-    :pre-setq
-    `((recentf-save-file      . ,(concat no-littering-var-directory "recentf"))
-      (recentf-max-saved-items . 100))
+    :preface
+    (setq recentf-save-file (concat no-littering-var-directory "recentf")
+          recentf-max-saved-items 100)
     :custom
     ;; Emacs 31: 定期自動保存（タイマーを設置するオプション → setopt）に加え、
     ;; `recentf-save-list' と `recentf-open-files' の動作を静かにする。
@@ -1060,8 +1068,8 @@ save-place、recentf、savehist の 3 つは、 =emacs-startup-hook= でまと�
   ;; savehist にはユーザー変数を追加しない。
   (leaf savehist
     :straight nil
-    :pre-setq
-    `((savehist-file . ,(concat no-littering-var-directory "history")))
+    :preface
+    (setq savehist-file (concat no-littering-var-directory "history"))
     :init
     (my/ensure-directory-exists (file-name-directory (concat no-littering-var-directory "history"))))
 
@@ -1069,9 +1077,9 @@ save-place、recentf、savehist の 3 つは、 =emacs-startup-hook= でまと�
   ;; hydra から呼んだ分も入る。自己挿入や移動など、毎回数える意味のないものは除く。
   (leaf keyfreq
     :straight t
-    :pre-setq
-    `((keyfreq-file      . ,(concat no-littering-var-directory "keyfreq"))
-      (keyfreq-file-lock . ,(concat no-littering-var-directory "keyfreq.lock")))
+    :preface
+    (setq keyfreq-file      (concat no-littering-var-directory "keyfreq")
+          keyfreq-file-lock (concat no-littering-var-directory "keyfreq.lock"))
     :custom
     ((keyfreq-excluded-commands
       . '(self-insert-command org-self-insert-command
@@ -1181,12 +1189,15 @@ Emacs 31 で強化された組み込み機能の設定を持ちます。
   (defvar hs-minor-mode-map)
   (declare-function hs-cycle "hideshow")
   (declare-function hs-toggle-all "hideshow")
+  (declare-function my/ensure-directory-exists "init")
+  (declare-function enable-paredit-mode "paredit")
+  (declare-function ace-window-display-mode "ace-window")
 
   (leaf tramp
     :straight nil
-    :pre-setq
-    `((tramp-persistency-file-name . ,(concat no-littering-var-directory "tramp"))
-      (tramp-auto-save-directory   . ,(concat no-littering-var-directory "tramp-autosave")))
+    :preface
+    (setq tramp-persistency-file-name (concat no-littering-var-directory "tramp")
+          tramp-auto-save-directory   (concat no-littering-var-directory "tramp-autosave"))
     :custom
     '((tramp-default-method . "scp")
       (tramp-verbose        . 3)))

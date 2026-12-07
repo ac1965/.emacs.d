@@ -116,6 +116,9 @@ API・外部インターフェースの変更、テストや検証の削除、�
 4. `leaf` のキーワード順: `:straight` → `:ensure` → `:after` → `:require` → `:pre-setq` → `:custom` →
    `:bind` → `:hook` → `:init` → `:config`。
 5. `leaf :custom` は式を評価できない。実行時評価が要るものは `:config` で `setopt` を使う。
+   ロード前に実行時評価で決めたい値（`no-littering-var-directory` 配下のパスなど）は、`:preface` の `setq` で設定する。
+   `:pre-setq` にバッククォートで式を書かない（`leaf` が展開時に評価し、コンパイル時のパスが `.elc` / `.eln` に
+   埋め込まれ、`init.el` を読まない子プロセスのコンパイルが `void-variable` で失敗する）。
 6. 変数代入: `defcustom` には `setopt`、`defvar` と内部の可変状態には `setq`。
    `setq` のままにする例外: `org-agenda-files`、`org-capture-templates`、`org-todo-keywords`、
    `org-refile-targets`、`my:modules-extra`、`package-enable-at-startup`、`package-quickstart`、
