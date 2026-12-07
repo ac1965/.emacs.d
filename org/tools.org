@@ -2357,6 +2357,10 @@ DEMO_SCENE=vertico  scripts/shot.sh dark /tmp/vertico-dark.png
 DEMO_SCENE=tabs     scripts/shot.sh dark  /tmp/tabs-dark.png
 DEMO_SCENE=tabs     scripts/shot.sh light /tmp/tabs-light.png
 
+# magit と Claude Code（agent-shell）の場面を撮る
+DEMO_SCENE=ai       scripts/shot.sh dark  /tmp/ai-dark.png
+DEMO_SCENE=ai       scripts/shot.sh light /tmp/ai-light.png
+
 # 合成して demo.png に置き換える（--complete と --vertico は省略できる）
 python3 scripts/compose.py /tmp/dark.png /tmp/light.png demo.png \\
     --complete /tmp/complete-dark.png --vertico /tmp/vertico-dark.png
@@ -2373,6 +2377,10 @@ python3 scripts/compose.py /tmp/dark.png /tmp/light.png demo.png \\
 - =tabs= — =tab-bar= にプロジェクト別の 2 つのタブ（このリポジトリの名前 / =ホーム= ）を作り、タブごとに違う分割を見せます。
   プロジェクトのタブは左に、タブのキーを書いている途中の elisp バッファ（ =tab-= の入力で Corfu が候補を出す）、右上に生成された =ui-window.el= 、右下に =make check-modules= の結果の 3 分割。
   ホームは上に =git log= 、下に直近の差分と =git status= の 3 分割。撮るのはプロジェクトのタブです
+- =ai= — 左に =magit-status= 、右上に直近の =org/boot.org= の変更のコミット（差分は =org/boot.org= だけ。見出しの作者・日時の行は出しません）、
+  右下に Claude Code の =agent-shell= を並べます。セッションを開くだけで、プロンプトは送りません。
+  =agent-shell-session-strategy= は撮影の間だけ =new= にして、過去のセッションの一覧（作業の履歴）が画像に写らないようにします。
+  合成するときは、 =--dark-label= で見出しを付けます
 - 合成画像は、dark と light を横に並べます。補完の 2 枚を渡すと、その下に横並びの 1 段として加わります（左が Corfu、右が Vertico）
 
 *設計上の注記*
@@ -2421,7 +2429,8 @@ python3 scripts/compose.py /tmp/dark.png /tmp/light.png demo.png \\
   ;;   DEMO_DIR      ログと完了マーカーを書くディレクトリ（既定は /tmp/emacs-demo）
   ;;   DEMO_SCENE    layout（既定。org/ui.org・生成 .el・make lint の 3 分割）、
   ;;                 complete（Corfu のポップアップ）、vertico（M-x の縦型候補）、
-  ;;                 tabs（tab-bar の 3 タブ。タブごとに違う分割を持つ）
+  ;;                 tabs（tab-bar の 3 タブ。タブごとに違う分割を持つ）、
+  ;;                 ai（magit と Claude Code の agent-shell）
   ;; 完了すると DEMO_DIR/ready、失敗すると DEMO_DIR/error を書く。
 
   ;;; Code:
@@ -2683,6 +2692,82 @@ python3 scripts/compose.py /tmp/dark.png /tmp/light.png demo.png \\
        (demo--log (format "ERROR %S" err))
        (with-temp-file (expand-file-name "error" demo-dir) (insert (format "%S" err))))))
 
+  (defvar agent-shell-session-strategy)
+  (declare-function magit-status "magit-status")
+  (declare-function magit-show-commit "magit-diff")
+  (declare-function magit-section-show "magit-section")
+  (declare-function magit-current-section "magit-section")
+  (declare-function agent-shell-anthropic-start-claude-code "agent-shell-anthropic")
+
+  (defun demo--wait-for-mode (window mode seconds)
+    "WINDOW のバッファが MODE（から派生したモード）になるまで、最大 SECONDS 秒待つ。
+  真になれば t を返す。"
+    (let ((count 0)
+          (done (lambda ()
+                  (provided-mode-derived-p
+                   (buffer-local-value 'major-mode (window-buffer window)) mode))))
+      (while (and (not (funcall done)) (< count (* 2 seconds)))
+        (accept-process-output nil 0.5)
+        (redisplay t)
+        (setq count (1+ count)))
+      (and (funcall done) t)))
+
+  (defun demo-scene-ai ()
+    "Git（magit）と AI（agent-shell）の場面を作る。
+  左に magit-status、右上に直近の dev / boot の変更のコミット、右下に Claude Code の
+  agent-shell（セッションを開いただけで、プロンプトは送らない）を並べる。"
+    (condition-case err
+        (let ((root user-emacs-directory))
+          (make-directory demo-dir t)
+          (demo--log "ai start")
+          (demo--scene-frame)
+          (let* ((default-directory root)
+                 (left (selected-window))
+                 (right (split-window-right))
+                 (bottom (with-selected-window right
+                           (split-window-below
+                            (round (* 0.45 (window-total-height right))))))
+                 (rev (string-trim
+                       (shell-command-to-string
+                        "git log -1 --format=%h -- org/boot.org"))))
+            ;; 左: magit-status（直近のコミットが並ぶ）
+            (select-window left)
+            (let ((display-buffer-overriding-action '(display-buffer-same-window)))
+              (magit-status root))
+            (demo--wait-for-mode left 'magit-status-mode 20)
+            ;; 直近のコミットの節を開いておく（左のウィンドウの余白が空かないように）。
+            (with-current-buffer (window-buffer left)
+              (goto-char (point-min))
+              (when (re-search-forward "^Recent commits" nil t)
+                (beginning-of-line)
+                (magit-section-show (magit-current-section)))
+              (goto-char (point-min)))
+            ;; 右上: 直近の変更のコミット（差分つき）
+            (select-window right)
+            ;; 作者・日時の行（メールアドレスを含む）は、画像に要らないので出さない。
+            (defvar magit-revision-sections-hook)
+            (setq magit-revision-sections-hook
+                  (remq 'magit-insert-revision-headers magit-revision-sections-hook))
+            (let ((display-buffer-overriding-action '(display-buffer-same-window)))
+              (magit-show-commit rev nil (list "org/boot.org")))
+            (demo--wait-for-mode right 'magit-revision-mode 20)
+            ;; 右下: Claude Code のセッション。プロンプトは送らない。
+            (select-window bottom)
+            ;; 過去のセッションの一覧（作業の履歴）が画像に写らないよう、新規のセッションにする。
+            ;; セッションの選択は、接続のあとに非同期で行われるので、let ではなく設定そのものを変える
+            ;; （撮影用の Emacs は使い捨て）。
+            (require 'agent-shell)
+            (setq agent-shell-session-strategy 'new)
+            (let ((display-buffer-overriding-action '(display-buffer-same-window)))
+              (agent-shell-anthropic-start-claude-code))
+            (demo--wait-for-mode bottom 'agent-shell-mode 30)
+            (select-window left)
+            (message nil)
+            (demo--ready-after 6)))
+      (error
+       (demo--log (format "ERROR %S" err))
+       (with-temp-file (expand-file-name "error" demo-dir) (insert (format "%S" err))))))
+
   (defun demo--run-when-ready (fn)
     "起動後のアイドル読み込みが終わってから、FN を実行する。
 Corfu や Vertico などは `window-setup-hook' より後に読まれる。その前に場面を組むと、
@@ -2704,6 +2789,7 @@ Corfu や Vertico などは `window-setup-hook' より後に読まれる。そ�
                            ('complete #'demo-scene-complete)
                            ('vertico  #'demo-scene-vertico)
                            ('tabs     #'demo-scene-tabs)
+                           ('ai       #'demo-scene-ai)
                            (_         #'demo-layout))))
               (lambda () (demo--run-when-ready scene)))
             90)
@@ -2755,16 +2841,19 @@ Corfu や Vertico などは `window-setup-hook' より後に読まれる。そ�
   trap cleanup EXIT
   macism com.apple.keylayout.ABC >/dev/null 2>&1
 
-  # 前面のウィンドウ ID を返す小さな Swift ヘルパー（初回だけコンパイルする）。
-  if [[ ! -x $DEMO_DIR/wid ]]; then
-    cat > $DEMO_DIR/wid.swift <<'SWIFT'
+  # 指定したプロセス（撮影用の Emacs）の、いちばん大きいウィンドウの ID を返す小さな Swift ヘルパー。
+  # デーモンなど、ほかの Emacs のウィンドウを取り違えないよう、プロセスで絞る。
+  # ソースが変わったときだけ、コンパイルし直す。
+  cat > $DEMO_DIR/wid.swift.new <<'SWIFT'
   import Foundation
   import CoreGraphics
+  let pid = Int(CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "0") ?? 0
   let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as! [[String: Any]]
   var best = 0
   var area = 0
   for w in list {
     guard let owner = w[kCGWindowOwnerName as String] as? String, owner == "Emacs",
+          (w[kCGWindowOwnerPID as String] as? Int) == pid,
           (w[kCGWindowLayer as String] as? Int) == 0 else { continue }
     let b = w[kCGWindowBounds as String] as! [String: Any]
     let a = (b["Width"] as! NSNumber).intValue * (b["Height"] as! NSNumber).intValue
@@ -2772,6 +2861,8 @@ Corfu や Vertico などは `window-setup-hook' より後に読まれる。そ�
   }
   print(best)
   SWIFT
+  if [[ ! -x $DEMO_DIR/wid ]] || ! cmp -s $DEMO_DIR/wid.swift.new $DEMO_DIR/wid.swift; then
+    mv $DEMO_DIR/wid.swift.new $DEMO_DIR/wid.swift
     swiftc -O $DEMO_DIR/wid.swift -o $DEMO_DIR/wid || exit 1
   fi
 
@@ -2783,12 +2874,13 @@ Corfu や Vertico などは `window-setup-hook' より後に読まれる。そ�
   [[ -f $DEMO_DIR/ready ]] || { print "timeout: see $DEMO_DIR/log"; exit 1; }
 
   # ウィンドウが別の Space や非表示にあると撮れない。見つからなければ前面に出す。
+  PID=$(pgrep -f "$PATTERN" | head -1)
   WID=0
-  for i in {1..5}; do WID=$($DEMO_DIR/wid); [[ $WID != 0 ]] && break; sleep 1; done
+  for i in {1..5}; do WID=$($DEMO_DIR/wid $PID); [[ $WID != 0 ]] && break; sleep 1; done
   if [[ $WID == 0 ]]; then
     caffeinate -u -t 2
     osascript -e 'tell application "Emacs" to activate'
-    for i in {1..15}; do WID=$($DEMO_DIR/wid); [[ $WID != 0 ]] && break; sleep 1; done
+    for i in {1..15}; do WID=$($DEMO_DIR/wid $PID); [[ $WID != 0 ]] && break; sleep 1; done
   fi
   [[ $WID == 0 ]] && { print "Emacs window not found on screen"; exit 1; }
   screencapture -o -l$WID $OUTPNG && print "saved $OUTPNG (window $WID)"
