@@ -260,7 +260,7 @@ tangle 先は =README.org= と同じ =.emacs.d/= からの相対パス（ =../= 
 | フォント | 等幅は JetBrains Mono、可変は Noto Sans JP、絵文字は Apple Color Emoji、サイズは 18 |
 | スイッチ | =my:use-ui= を =nano= 、 =my:use-lsp= を =eglot= にする |
 | org-roam-ui | ポートは 35901。起動のときにブラウザを開き、DB の変更を保存のたびに反映する |
-| mu4e | Homebrew の mu に付いてくる版があるときだけ。 =M-x mu4e= で使う（ =mbsync -a= で取得） |
+| mu4e | Homebrew の mu に付いてくる版があるときだけ。 =M-x mu4e= で使う（ =mbsync -a= で取得）。コンテキストは work と ty07 で、送信は ty07 だけ（ =smtp.mail.me.com= の 587 番） |
 | Python | インデントの推測のメッセージを出さない |
 | 自作スクリプト | 置き場を =trusted-content= に足す（flymake の sh / python 用） |
 | モード | =.ps1= は =powershell-mode= 、 =.bas= は =visual-basic-mode= |
@@ -498,7 +498,14 @@ IME の表示と、ブログを書くときの補助は、それぞれ =personal
   ;;
   ;; M-x mu4e で起動する。初回は `mu init' と `mu index'、および mbsync の設定が必要。
   ;; mu4e の変数はすべて defcustom なので setopt を使い、ライブラリ読み込み後の :config で設定する。
-  ;; 取得コマンドは mbsync -a、フォルダはメールボックス /work 配下。
+  ;; 取得コマンドは mbsync -a。メールボックスは /work と /ty07 の 2 つで、mu4e のコンテキストで切り替える。
+  ;; ty07 は iCloud のカスタムドメイン（ac1965@ty07.net）。送信は smtpmail の STARTTLS（587）で、
+  ;; パスワードは auth-source（~/.authinfo.gpg）の `machine smtp.mail.me.com port 587' から引く。
+  ;; work の送信は未設定（従来どおり）。work のコンテキストは、ty07 から戻したときに
+  ;; 差出人が ty07 のままにならないよう、従来のフォルダと user-mail-address を設定し直す。
+
+  (declare-function make-mu4e-context "mu4e-context")
+  (declare-function mu4e-message-field "mu4e-message")
 
   (leaf mu4e
     :straight nil
@@ -506,11 +513,38 @@ IME の表示と、ブログを書くときの補助は、それぞれ =personal
     :load-path ("/opt/homebrew/share/emacs/site-lisp/mu/mu4e")
     :commands (mu4e)
     :config
+    (require 'mu4e-context)
     (setopt mu4e-get-mail-command "mbsync -a"
             mu4e-change-filenames-when-moving t
-            mu4e-sent-folder   "/work/Sent"
-            mu4e-drafts-folder "/work/Drafts"
-            mu4e-trash-folder  "/work/Trash"))
+            message-send-mail-function #'smtpmail-send-it
+            mu4e-context-policy 'pick-first
+            mu4e-compose-context-policy 'ask-if-none
+            mu4e-contexts
+            (list
+             (make-mu4e-context
+              :name "work"
+              :match-func (lambda (msg)
+                            (when msg
+                              (string-prefix-p
+                               "/work" (mu4e-message-field msg :maildir))))
+              :vars `((user-mail-address . ,user-mail-address)
+                      (mu4e-sent-folder   . "/work/Sent")
+                      (mu4e-drafts-folder . "/work/Drafts")
+                      (mu4e-trash-folder  . "/work/Trash")))
+             (make-mu4e-context
+              :name "ty07"
+              :match-func (lambda (msg)
+                            (when msg
+                              (string-prefix-p
+                               "/ty07" (mu4e-message-field msg :maildir))))
+              :vars '((user-mail-address . "ac1965@ty07.net")
+                      (smtpmail-smtp-server  . "smtp.mail.me.com")
+                      (smtpmail-smtp-service . 587)
+                      (smtpmail-stream-type  . starttls)
+                      (smtpmail-smtp-user    . "ac1965@ty07.net")
+                      (mu4e-sent-folder   . "/ty07/Sent Messages")
+                      (mu4e-drafts-folder . "/ty07/Drafts")
+                      (mu4e-trash-folder  . "/ty07/Trash"))))))
 
   ;; ---------------------------------------------------------------------------
   ;; IME 表示（sis）
