@@ -67,6 +67,7 @@
  ("leaf.el" . "064fe1b078e7171ca096f7e57295a000db3e0b38")
  ("ligature.el" . "e0bc07ec41203b72386a2b878b6c8a65c28f4ced")
  ("llama" . "6850d0c91b629da14fdff2300c222289d1a0029a")
+ ("lsp-snippet" . "4af77c59ba41440940c43a52918a193459d874e1")
  ("magit" . "9829b14d4c138cdf5f804a9fccdc329994cdd37e")
  ("map" . "d0aac540461a2ed0e6f9e83de68a819d1a0db8c1")
  ("marginalia" . "381af583d2530796b9955ff2fe0cba3ad3119943")
