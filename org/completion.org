@@ -486,6 +486,11 @@ Consult と組み合わせて、検索結果をまとめて直すところまで
 
 - =corfu-auto= は =t= で、入力するとポップアップが自動で出ます。 =corfu-cycle= も =t= で、候補の端から反対側へ回ります。
 - =tab-always-indent= は =complete= です。 =TAB= は、インデントできるときはインデントし、すでに整っているときは補完します。
+- =RET= と =DEL= （ =<return>= と =<backspace>= も）は、候補を選んでいるときだけ Corfu のコマンドになります。
+  選んでいるときの =RET= は =corfu-insert= 、 =DEL= は =corfu-reset= （選択を解除）です。選んでいないときは、
+  普通の改行と文字の削除です。選んでいるかどうかは =corfu--index= が 0 以上かで見ます（ =completion-corfu--selected-p= ）。
+  参考: kn66/.emacs.d の corfu-magic 。 =corfu-preselect= は既定のままなので、最初の候補が自動で選ばれる場面では、
+  =RET= が挿入になります。
 - =corfu-popupinfo= は、選んでいる候補の説明を横に表示します。待ち時間は =(0.5 . 0.2)= です（最初の表示まで 0.5 秒、
   候補を替えたあとは 0.2 秒）。
 - =corfu-history= は、選んだ候補を、次からは上のほうに出します。ただし履歴は =savehist-additional-variables= に載せません
@@ -591,11 +596,42 @@ Corfu のポップアップは子フレームなので、端末ではそのま�
   ;; window-setup-hook から外す（completion-at-point-functions からではない）。
   (core-runtime-add-hook-once 'window-setup-hook #'completion-corfu--init)
 
+  ;; RET と DEL は、候補を選んでいるときだけ Corfu のコマンドにする（kn66/.emacs.d の
+  ;; corfu-magic を参考にした）。選んでいないときは keymap の項目が nil になり、
+  ;; 通常の改行と文字の削除に落ちる。corfu--index は選択中の候補の番号で、
+  ;; 未選択のときは負の値。
+  (defvar corfu-map)
+  (declare-function corfu-insert "corfu")
+  (declare-function corfu-reset "corfu")
+
+  (defun completion-corfu--selected-p ()
+    "Return non-nil when a Corfu candidate is currently selected."
+    (and (boundp 'corfu--index)
+         (numberp corfu--index)
+         (>= corfu--index 0)))
+
+  (defun completion-corfu--insert-filter (&optional _)
+    "Return `corfu-insert' when a candidate is selected, else nil."
+    (when (completion-corfu--selected-p) #'corfu-insert))
+
+  (defun completion-corfu--reset-filter (&optional _)
+    "Return `corfu-reset' when a candidate is selected, else nil."
+    (when (completion-corfu--selected-p) #'corfu-reset))
+
   (leaf corfu :straight t
     :custom ((corfu-auto        . t)
              (corfu-cycle       . t)
              ;; tab-always-indent は defcustom であり、:custom に属する。
              (tab-always-indent . 'complete)))
+  ;; corfu-map は corfu のロード後にだけ存在する。leaf :config はロード前に走ることがあるので、
+  ;; with-eval-after-load で割り当てる。
+  (with-eval-after-load 'corfu
+    (dolist (key '("RET" "<return>"))
+      (keymap-set corfu-map key
+                  '(menu-item "" nil :filter completion-corfu--insert-filter)))
+    (dolist (key '("DEL" "<backspace>"))
+      (keymap-set corfu-map key
+                  '(menu-item "" nil :filter completion-corfu--reset-filter))))
   ;; corfu 同梱の拡張。モードの有効化は上の `completion-corfu--init' で行う。
   (leaf corfu-popupinfo
     :straight nil
