@@ -179,7 +179,8 @@ YYYY-MM-DD  氏名  <メールアドレス>
 | `make check-bytecomp` | 全 `.el` をバイトコンパイルし、警告があれば失敗する（約 40 秒） |
 | `make smoketest` | 起動、主要なキー、各層の状態を一時ファイルで確かめる（約 40 秒） |
 | `make smoketest-daemon` | `emacs --daemon` で起動して確かめる。画面が無いときは `SMOKETEST_DAEMON_ARGS=--no-frame` |
-| `make verify` | `lint` + `check-bytecomp` + `check-cheatsheet` + `smoketest`。コミット前の確認 |
+| `make check-packages` | `versions/default.el` にあるパッケージが、全部 clone されているかを調べる（`verify` と `smoketest` が先に呼ぶ） |
+| `make verify` | `check-packages` + `lint` + `check-bytecomp` + `check-cheatsheet` + `smoketest`。コミット前の確認 |
 | `make test-fresh` | 一時ディレクトリへ clone し、README の手順で組み立てて動くかを確かめる（数分） |
 | `make stage` | `README.org`、`org`、`AGENTS.md` などの追跡対象だけを `git add -A` する |
 | `make install-hooks` | pre-commit（`make reload && make lint`）を入れる。`SKIP_HOOKS=1 git commit` で飛ばせる |
