@@ -25,7 +25,7 @@ dev の次、personal の前に来ます。手前の層には頼れますが、p
 | モジュール | 役割 |
 |------------|------|
 | =utils-buffers= | 保存するかどうかを尋ねてから、バッファを kill する |
-| =utils-edit= | 編集の小さなコマンド（再インデント、全体のコピー、行の連結、複数ファイルの置換を差分で確認） |
+| =utils-edit= | 編集の小さなコマンド（再インデント、全体のコピー、行の連結、複数ファイルの置換を差分で確認、easy-kill、move-text） |
 | =utils-dired= | Dired（dirvish）の =RET= と、シェルコマンドの dwim-shell-command への置き換え |
 | =utils-ime= | macOS の入力ソースを、必要な場面で英字に切り替え、あとで戻す |
 | =utils-functions= | 設定の再読み込み、設定ファイルを開く、パスの表示、デバッグの切り替え |
@@ -113,7 +113,8 @@ leader のマップは、 =ui-keymap= の処理（ depth 0 ）で作られるの
 :header-args:emacs-lisp: :tangle ../lisp/features/utils-edit.el
 :END:
 
-編集の小さなコマンドです。キーは割り当てません。 =M-x= で呼びます。
+編集の小さなコマンドです。下の表のコマンドには、キーを割り当てません。 =M-x= で呼びます。
+ただし easy-kill は =M-w= （ =kill-ring-save= ）のキーを置き換え、move-text は =C-S-<up>= と =C-S-<down>= を割り当てます。
 
 | コマンド | 動作 |
 |----------|------|
@@ -123,6 +124,8 @@ leader のマップは、 =ui-keymap= の処理（ depth 0 ）で作られるの
 | =my/multi-file-replace-regexp-as-diff-with-glob= | ディレクトリと glob（例: =*.el= ）を指定し、その下のファイルを再帰的に集めて、正規表現の置換を差分として出す |
 | =my/dired-do-replace-regexp-as-diff= | dired でマークしたファイルとディレクトリ（中のファイルも再帰的に含む）に、正規表現の置換を差分として出す |
 | =utils-edit--expand-directories= | 上の 2 つが使う、内部用の補助関数。ディレクトリを、中のファイルの一覧に広げる |
+| move-text | 今の行、または選択範囲を、 =C-S-<up>= で上へ、 =C-S-<down>= で下へ動かす。 =org-mode= では、Org 自身の =C-S-<up>= / =C-S-<down>= （ =org-shiftcontrolup= / =org-shiftcontroldown= ）が優先される。Org では、 =M-<up>= / =M-<down>= が同じ働きをする |
+| easy-kill | =M-w= を拡張する。範囲を選んでいれば、従来どおりその範囲をコピーする。選んでいなければ、URL、メールアドレス、行の順に、点の位置のものをコピーする。 =M-w= のあとに =w= （単語）、 =s= （式）、 =l= （括弧の中）、 =f= （ファイル名）、 =d= （関数）、 =e= （行）などを続けて押すと、コピーする範囲を選び直せる |
 
 上の 2 つの置換コマンドは、組み込みの =multi-file-replace-regexp-as-diff= を包んだものです。置換は、その場では
 ファイルに書き込まれません。結果は =*replace-diff*= バッファに差分として出るので、内容を確かめてから、パッチとして適用できます。
@@ -155,6 +158,10 @@ leader のマップは、 =ui-keymap= の処理（ depth 0 ）で作られるの
   ;;   ディレクトリと glob で集めたファイルへ、置換を差分として出す
   ;; - `my/dired-do-replace-regexp-as-diff':
   ;;   dired でマークしたファイルとディレクトリへ、置換を差分として出す
+  ;;
+  ;; - easy-kill: `kill-ring-save' のキー（M-w）を `easy-kill' に置き換える
+  ;; - move-text: 行や選択範囲を C-S-<up> / C-S-<down> で上下に動かす
+  ;;   （org-mode では Org 側の同じキーが優先される。M-<up> / M-<down> を使う）
   ;;
   ;; 置換の 2 コマンドは、Emacs 30.1 以降の組み込み関数
   ;; `multi-file-replace-regexp-as-diff' を包む。結果は *replace-diff* に出るので、
@@ -245,6 +252,15 @@ This needs `multi-file-replace-regexp-as-diff' (Emacs 30.1 or later)."
         (if files
             (multi-file-replace-regexp-as-diff files from to delimited)
           (message "No files found in the marked items")))))
+
+  ;; M-w を easy-kill に置き換える。関数の `kill-ring-save' そのものは変えない
+  ;; ので、`my/copy-whole-buffer' などの呼び出しには影響しない。
+  (leaf easy-kill :straight t
+    :bind ([remap kill-ring-save] . easy-kill))
+
+  (leaf move-text :straight t
+    :bind (([C-S-up]   . move-text-up)
+           ([C-S-down] . move-text-down)))
 
   (provide 'utils-edit)
   ;;; utils-edit.el ends here
