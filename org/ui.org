@@ -3868,6 +3868,11 @@ Cmd-Q on a frame must not stop it.  Use `M-SPC q q' to stop the daemon."
 | indent-bars | インデントのガイドを出す（ =prog-mode= 。tree-sitter 版のモードでは、構文木から深さを補正する） |
 | page-break-lines | 改ページ文字（ =^L= ）を、横線で表示する（ =prog-mode= と =text-mode= ） |
 
+このモジュールは、起動したあとのアイドル時間にロードされることがあります。そのとき、すでに開いているバッファには、
+=prog-mode-hook= や =text-mode-hook= がもう実行済みなので、hl-todo、rainbow-delimiters、indent-bars、page-break-lines が
+有効になりません。そこで、ロードの最後に =ui-visual-aids--enable-in-open-buffers= が、開いているバッファを調べて、
+上の表のモードを有効にします（起動時にコマンドラインで開いたファイルなどが対象です）。
+
 pulsar は、起動のプロファイルを取ると、16〜22 ms を占めていました（ =:require t= が、ロードのときにすぐ =require= していたからです）。
 =emacs-startup-hook= から、アイドルタイマーで有効にします。 =pulsar-delay= などの =defcustom= は、 =require= の前に =setopt= すると
 =void-variable= になるので、 =require= の直後に設定します。
@@ -3894,6 +3899,7 @@ pulsar は、起動のプロファイルを取ると、16〜22 ms を占めて�
   ;; - 括弧の深さを色分けする rainbow-delimiters を `prog-mode' で有効化する
   ;; - インデントの視覚ガイドとして indent-bars を `prog-mode' で有効化する
   ;; - 改ページ文字を横線で表示する page-break-lines を有効化する
+  ;; - アイドル時間にロードされたとき、開いているバッファにもこれらを有効化する
   ;;
   ;; ロード経路:
   ;;
@@ -3963,6 +3969,34 @@ pulsar は、起動のプロファイルを取ると、16〜22 ms を占めて�
 
   (leaf page-break-lines :straight t
     :hook ((prog-mode-hook text-mode-hook) . page-break-lines-mode))
+
+  ;; このモジュールがアイドル時間にロードされると、すでに開いているバッファでは
+  ;; prog-mode-hook と text-mode-hook が実行済みで、上のモードが有効にならない。
+  ;; ロードの最後に、開いているバッファへ、フックと同じ対応で有効化する。
+  (defconst ui-visual-aids--hook-modes
+    '((prog-mode rainbow-delimiters-mode indent-bars-mode hl-todo-mode
+                 page-break-lines-mode)
+      (text-mode hl-todo-mode page-break-lines-mode))
+    "親モードごとに、フックで有効にするマイナーモードの一覧。")
+
+  (defun ui-visual-aids--enable-in-open-buffers ()
+    "開いているバッファに、フックで有効にするマイナーモードを有効にする。
+  内部用のバッファ（名前が空白で始まる）は対象外。すでに有効なモードは変えない。"
+    (dolist (buf (buffer-list))
+      (unless (string-prefix-p " " (buffer-name buf))
+        (with-current-buffer buf
+          (dolist (entry ui-visual-aids--hook-modes)
+            (when (derived-mode-p (car entry))
+              (dolist (mode (cdr entry))
+                (when (and (fboundp mode)
+                           (not (and (boundp mode) (symbol-value mode))))
+                  (condition-case err
+                      (funcall mode 1)
+                    (error (message "ui-visual-aids: %s in %s: %s" mode
+                                    (buffer-name buf)
+                                    (error-message-string err))))))))))))
+
+  (ui-visual-aids--enable-in-open-buffers)
 
   (provide 'ui-visual-aids)
   ;;; ui-visual-aids.el ends here
