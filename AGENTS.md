@@ -192,10 +192,11 @@ YYYY-MM-DD  氏名  <メールアドレス>
 そのほか、`make bench-startup`、`make stats`、`make auto-refactor` などは README の `* Makefile` を見る。
 
 標準の流れ: Org 文書を編集 → `make reload` → `make compile` → `make lint` → Emacs を再起動（デーモンは再起動）。
-`org/*.org`（`README.org` を含む）を修正してコミットしたら、毎回、続けて
-`make reload && make compile && make verify` を実行し、デーモンを再起動する
-（`launchctl kickstart -k gui/$(id -u)/com.ac1965.emacs-daemon`。確認は `emacsclient -e t` が `t` を返すこと）。
-途中で失敗したら、そこで止めて原因を報告し、デーモンは再起動しない。push は、これとは別にユーザーの指示を待つ。
+`org/*.org`（`README.org` を含む）を修正してコミットしたら、毎回、続けて `make pipeline` を実行する
+（`reload` → `compile` → `verify` → デーモンの再起動。`REBUILD_PACKAGES` は既定の `0` のままにする。
+確認は `emacsclient -e t` が `t` を返すこと）。
+`REBUILD_PACKAGES=1` を付けるのは、Emacs 本体を作り直したときだけ。
+途中で失敗したら、そこで止まり、デーモンは再起動されない。原因を報告する。push は、これとは別にユーザーの指示を待つ。
 パッケージの更新: `straight-pull-all` → `make compile` → `make verify` → `make freeze` → コミット。
 キャッシュを消した作り直し: `make reload` → `make thaw` → `make compile`。
 `.elc` が無いと、自前のモジュールは毎回ソースを解釈実行し、JIT も働かない。電池駆動だと、設定（`core-native`）が
