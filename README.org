@@ -1421,6 +1421,9 @@ git diff README.org   # 差分を確認してコミットする
   # make reload は *.elc を消すので、reload のあとに、もう一度実行する。
   # native-compile の子プロセスは init を読まないので、leaf と defhydra のマクロを知らない。先に読ませないと、
   # それらを使うファイルの一部が、関数呼び出しのまま .eln になり、起動時に void-variable で失敗する。
+  # dev-lsp-eglot と ui-nano-modeline は、使うときまで読まないモジュールなので、バッチで init を読んでも
+  # 読まれない。その分のパッケージ（lsp-snippet、nano-modeline）は、デーモンの最初の起動で初めてビルドされ、
+  # 約 0.3 秒かかる（REBUILD_PACKAGES=1 のあとに現れる）。そこで、先に読んでビルドしておく。
   # straight のパッケージを native-compile するときの警告（nano-modeline、org-roam など、他人のコードの
   # 「関数が未定義」）は、こちらでは直せないので、出さない。報告の設定（silent）だけでは足りない。待っている間に
   # core-native がアイドル時間に設定を t へ戻すので、警告の種類（native-compiler）そのものも抑える。
@@ -1433,6 +1436,7 @@ git diff README.org   # 差分を確認してコミットする
   	    --eval "(setq native-comp-async-on-battery-power t)" \
   	    --eval "(setq native-comp-async-report-warnings-errors 'silent warning-suppress-types (cons '(native-compiler) warning-suppress-types) warning-suppress-log-types (cons '(native-compiler) warning-suppress-log-types))" \
   	    --eval "(setq native-comp-async-env-modifier-form '(progn (require 'leaf) (require 'leaf-keywords) (leaf-keywords-init) (require 'straight nil t) (require 'hydra nil t)))" \
+  	    --eval "(dolist (m '(dev-lsp-eglot ui-nano-modeline)) (require m nil t))" \
   	    --eval "(let ((dirs (seq-filter #'file-directory-p (list \"$(LISPDIR)\" \"$(PERSONALDIR)\" \"$(USERLISPDIR)\")))) (dolist (d dirs) (byte-recompile-directory d 0)) (when (and (fboundp 'native-comp-available-p) (native-comp-available-p)) (native-compile-async dirs 'recursively)))" \
   	    --eval "(when (fboundp 'comp--async-runnings) (while (or (bound-and-true-p comp-files-queue) (> (comp--async-runnings) 0)) (accept-process-output nil 0.5)))" \
   	    --eval "(message \"[compile] done\")"; rc=$$?; \
@@ -2259,6 +2263,11 @@ make lint
 	silent にした。このリポジトリ自身のファイルの警告は、check-bytecomp が検出する。
 	警告が残ったため、warning-suppress-types に native-compiler も加えた（待ち時間のアイドル処理が
 	報告の設定を t に戻すため）。
+
+	* README.org (Makefile: compile): REBUILD_PACKAGES=1 のあと、デーモンの最初の起動で lsp-snippet と
+	nano-modeline がビルドされ、dev-lsp-bridge の読み込みが 281.7ms かかっていた。この 2 つは使うときまで
+	読まないモジュール（dev-lsp-eglot、ui-nano-modeline）のパッケージなので、compile が先に読んで
+	ビルドしておくようにした。
 
 	* org/ui.org (ui-macos): バッチ実行では system-taskbar-mode を有効にしないようにした。有効にすると、
 	Emacs 本体の入力待ち（ns_select_1）が止まり、make verify の smoketest が 300 秒で
