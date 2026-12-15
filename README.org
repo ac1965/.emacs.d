@@ -107,7 +107,7 @@ Org 文書（ =README.org= と =org/*.org= ）しか、設定の実体があり�
                      --eval '(dolist (f (append (list "README.org") (directory-files "org" t "[.]org$"))) (org-babel-tangle-file f))'
    #+end_example
 
-3. 以後は =make reload= で、作り直します（ =clean= + =tangle= + =check-cookies= + =clean-orphans= ）。
+3. 以後は =make reload= で、作り直します（ =clean-generated= + =tangle= + =check-cookies= + =clean-orphans= ）。
 
    #+begin_example
    make reload
@@ -644,7 +644,7 @@ Org Babel が Emacs Lisp のブロックを展開し、モジュールのファ�
 実行のしかたは、次のとおりです。
 
 #+begin_example
-1. EMACS=/Applications/Emacs.app/Contents/MacOS/Emacs make -C ~/.emacs.d/ reload   # clean + tangle
+1. EMACS=/Applications/Emacs.app/Contents/MacOS/Emacs make -C ~/.emacs.d/ reload   # clean-generated + tangle
 2. Emacs を再起動する
 #+end_example
 
@@ -669,7 +669,7 @@ emacs -Q --batch --eval '(require (quote ob-tangle))' \
 
 なぜ =tangle= ではなく =reload= を使うのか
 
-=reload= ターゲットは、再 tangle の前に =*.elc= を消してくれます。これが無いと、古い
+=reload= ターゲットは、再 tangle の前に =lisp/= 、 =personal/= 、 =user-lisp/= をディレクトリごと消してくれます（ =*.elc= も一緒に消えます）。これが無いと、古い
 バイトコンパイル済みのモジュールが、新しい =.el= を覆い隠したまま動き続け、「ソースには存在しない
 はずの警告が出る」という、やっかいな状態になります。原因を切り分けるのに、時間を取られがちなので、
 基本的には =reload= を使うのが安全です。
@@ -913,8 +913,8 @@ git diff README.org   # 差分を確認してコミットする
 :END:
 
 #+begin_src makefile :tangle Makefile :mkdirp no :padline no
-  # Makefile — モジュール式 Emacs 設定のためのワンパス・ビルダー
-  # - 既定 / `make all` : onepass-init（tangle -> 差分バイトコンパイル）
+  # Makefile — モジュール式 Emacs 設定のビルダー
+  # - 既定 / `make all` : help（使い方の一覧）
   # - パスはリポジトリルートから絶対化する（"lisp/personal" の混同を防ぐため）
 
   SHELL := /bin/sh
@@ -956,15 +956,9 @@ git diff README.org   # 差分を確認してコミットする
   EARLY := $(abspath $(ROOT)/$(EARLY))
   INIT  := $(abspath $(ROOT)/$(INIT))
 
-  STRICT_BYTE_WARN ?= 0   # Treat byte-compile warnings as errors
-  NATIVE_COMPILE   ?= 1   # Prefer native-compile if available
-
   # ---- Emacs の実行方法と共通の eval スニペット -----------------------------------
   EMACS_BATCH := "$(EMACS)" --batch
   EMACS_Q     := $(EMACS_BATCH) -Q
-
-  EVAL_STRICT := $(if $(filter 1,$(STRICT_BYTE_WARN)),--eval "(setq byte-compile-error-on-warn t)",)
-  EVAL_NATIVE := $(if $(filter 1,$(NATIVE_COMPILE)),--eval "(setq comp-deferred-compilation t)",)
 
   # Makefile の recipe 行はタブで始める必要がある。org-babel-tangle はブロックの共通の先頭空白を
   # 取り除くので、タブがスペースに化けて "missing separator" になる。
@@ -973,28 +967,11 @@ git diff README.org   # 差分を確認してコミットする
   EVAL_PRESERVE_INDENT := --eval "(setq org-src-preserve-indentation t)"
 
   # ---- 既定ターゲット（引数なし）--------------------------------------------------
-  .PHONY: all onepass-init clean distclean distclean-deps tangle reload check-cookies check-tangle check-emphasis figures clean-figures dot-tangle dot-svg mmd-tangle mmd-svg diagrams clean-diagrams help
-  all: onepass-init
-
-  # ---- ワンパス（early+init 環境）: tangle -> 差分コンパイル -----------------------
-  onepass-init: $(ORG)
-	@echo "[onepass-init] tangle -> incremental byte-compile (init loaded)"
-	@$(EMACS_BATCH) -l "$(EARLY)" -l "$(INIT)" \
-  	  $(EVAL_STRICT) $(EVAL_NATIVE) \
-  	  --eval "(setq org-confirm-babel-evaluate nil)" \
-  	  --eval "(require 'org)" \
-  	  --eval "(org-babel-tangle-file \"$(ORG)\")" \
-  	  $(foreach f,$(EXTRA_ORGS),--eval "(org-babel-tangle-file \"$(f)\")") \
-  	  --eval "(let ((org-src-preserve-indentation t)) (org-babel-tangle-file \"$(ORG)\" nil \"makefile\"))" \
-  	  --eval "(let* ((dirs (delq nil (list (and (file-directory-p \"$(LISPDIR)\") \"$(LISPDIR)\") \
-  	                                        (and (file-directory-p \"$(PERSONALDIR)\") \"$(PERSONALDIR)\"))))) \
-  	            (dolist (d dirs) (byte-recompile-directory d 0)) \
-  	            (when (and (featurep 'comp) (bound-and-true-p comp-deferred-compilation)) \
-  	              (dolist (d dirs) (ignore-errors (native-compile-async d 'recursively)))))" \
-  	  --eval "(message \"[onepass-init] done\")"
+  .PHONY: all clean distclean tangle reload check-cookies check-tangle check-emphasis figures clean-figures dot-tangle dot-svg mmd-tangle mmd-svg diagrams clean-diagrams help
+  all: help
 
   # MY_D_CACHE_DIR : early-init.el の my:d:cache（この設定専用の XDG キャッシュのルート）。
-  # distclean-deps が一括削除するために使う。
+  # clean-straight-build が使う。
   MY_D_CACHE_DIR ?= $(shell \
     if [ -f "$(EARLY)" ]; then \
       $(EMACS_Q) -l "$(EARLY)" \
@@ -1013,10 +990,18 @@ git diff README.org   # 差分を確認してコミットする
 	@{ [ -d "$(USERLISPDIR)" ] && find "$(USERLISPDIR)" -type f -name '*.elc' -delete; } 2>/dev/null || true
 	@rm -f "$(USERLISPDIR)/.user-lisp-autoloads.el"
 
-  # distclean: tangle の生成物一式（early-init.el / init.el / lisp/ / personal/ / user-lisp/ /
+  # clean-generated: lisp/ personal/ user-lisp/ をディレクトリごと削除する（reload の最初の段）。
+  # 3 つとも tangle の生成物だけなので、消して作り直せる。*.elc だけでなく、tangle 先でなくなった
+  # 古い .el や、user-lisp の自動生成ファイルも、ここでまとめて消える。
+  .PHONY: clean-generated
+  clean-generated:
+	@echo "[clean-generated] remove $(LISPDIR), $(PERSONALDIR) and $(USERLISPDIR)"
+	@rm -rf "$(LISPDIR)" "$(PERSONALDIR)" "$(USERLISPDIR)"
+
+  # distclean:tangle の生成物一式（early-init.el / init.el / lisp/ / personal/ / user-lisp/ /
   # scripts/ / LICENSE / ChangeLog / Makefile 自身、svg/ の *.dot *.mmd *.pdf）を削除する。
-  # svg/*.svg は git 管理の成果物なので残す。パッケージの clone や eln-cache は消さない
-  # （distclean-deps を使う）。Makefile 自身も消えるので、再び使うには README の Tangle 節の
+  # svg/*.svg は git 管理の成果物なので残す。パッケージの clone や eln-cache は消さない。
+  # Makefile 自身も消えるので、再び使うには README の Tangle 節の
   # 初回ブートストラップ（emacs -Q --batch の tangle）が要る。
   distclean: clean
 	@echo "[distclean] remove stray *.eln"
@@ -1029,15 +1014,6 @@ git diff README.org   # 差分を確認してコミットする
 	@rm -f "$(ROOT)/ChangeLog"
 	@echo "[distclean] remove Makefile (re-bootstrap: see README.org Tangle section)"
 	@rm -f "$(ROOT)/Makefile"
-
-  # distclean-deps: パッケージの clone、eln-cache、no-littering の実行時状態を削除する（破壊的）。
-  # 実キャッシュは $(ROOT) の外（$XDG_CACHE_HOME/emacs/）にあるので、MY_D_CACHE_DIR で消す。
-  # $(ROOT)/eln-cache は、-Q のバッチ実行が作る別物の副産物。
-  distclean-deps:
-	@echo "[distclean-deps] remove $(MY_D_CACHE_DIR) (straight/ + eln-cache/ + other per-package caches under XDG_CACHE_HOME)"
-	@rm -rf "$(MY_D_CACHE_DIR)"
-	@echo "[distclean-deps] remove stray $(ROOT)/eln-cache (from -Q batch runs; ~/.emacs.d symlinks here) and $(ROOT)/.etc $(ROOT)/.var"
-	@rm -rf "$(ROOT)/eln-cache" "$(ROOT)/.etc" "$(ROOT)/.var"
 
   # ---- dot-tangle : README.org の dot ブロックを svg/*.dot へ書き出す ---------------
   dot-tangle: $(ORG)
@@ -1151,13 +1127,13 @@ git diff README.org   # 差分を確認してコミットする
 	@echo "使い方の例（ROOT はこの Makefile があるディレクトリ）:"
 	@echo ""
 	@echo "  # ビルド"
-	@echo "  make                          # 既定 = onepass-init（tangle -> 差分バイトコンパイル）"
+	@echo "  make                          # この一覧を表示"
 	@echo "  make tangle                   # README.org と org/*.org を .el 群・scripts へ tangle するだけ"
-	@echo "  make reload                   # clean + tangle + check-cookies（README.org 差し替え後に使う）"
+	@echo "  make reload                   # clean-generated + tangle + check-cookies + clean-orphans（README.org 差し替え後に使う）"
 	@echo "  make clean                    # *.elc を削除"
+	@echo "  make clean-generated          # lisp/ personal/ user-lisp/ をディレクトリごと削除（reload の最初の段）"
 	@echo "  make distclean                # clean + tangle 生成物一式を削除（fresh clone 相当。"
 	@echo "                                #   Makefile 自身も消えるので要再ブートストラップ）"
-	@echo "  make distclean-deps           # XDG キャッシュ配下（straight/ eln-cache 等）+ .etc .var を削除（破壊的・低頻度用）"
 	@echo ""
 	@echo "  # 図版（dot / mermaid）"
 	@echo "  make diagrams                 # dot-svg + mmd-svg をまとめて実行（推奨はこれ）"
@@ -1181,6 +1157,9 @@ git diff README.org   # 差分を確認してコミットする
 	@echo "  make check-modules            # modules.el の一覧・core と features の順序・provide・未登録 .el を検査"
 	@echo "  make check-orphans            # tangle 先から外れた生成物（古い .el など）を一覧"
 	@echo "  make verify                   # lint + check-bytecomp + check-cheatsheet + smoketest（コミット前の確認）"
+	@echo "  make pipeline                 # reload → compile → verify → restart-daemon（Org 修正後の一連の作業。RESTART_DAEMON=0 で再起動なし、REBUILD_PACKAGES=1 でパッケージも作り直す）"
+	@echo "  make clean-straight-build     # straight のビルド結果（straight/build-*）だけを削除。clone は残す（Emacs を作り直したとき用）"
+	@echo "  make restart-daemon           # launchd のデーモンを再起動し、emacsclient -e t の応答を待つ"
 	@echo "  make install-hooks            # コミット前に make lint を通す Git のフックを入れる（uninstall-hooks で外す）"
 	@echo "  make smoketest-daemon         # デーモンモードで起動して確かめる（グラフィカルなフレームが数秒出る）"
 	@echo "  make test-fresh               # 一時ディレクトリへ clone し、README の手順で組み立てて確かめる（数分）"
@@ -1201,8 +1180,6 @@ git diff README.org   # 差分を確認してコミットする
 	@echo ""
 	@echo "  # コミット"
 	@echo "  make stage                    # 追跡対象（TRACKED）だけを stage。それ以外が混ざれば中止"
-	@echo ""
-	@echo "個別の変数上書き例: make onepass-init STRICT_BYTE_WARN=1 NATIVE_COMPILE=0"
 
   # ---- figures : *.svg を同名の *.pdf へ事前変換する（LaTeX/PDF export 用）--------------
   # LaTeX export は Inkscape を使わず、orgx-export--svg-to-pdf-graphics が \includegraphics の
@@ -1287,7 +1264,7 @@ git diff README.org   # 差分を確認してコミットする
   	   exit 1; \
   	 fi
 
-  # ---- reload : .elc を削除してから再 tangle し、孤立した生成物も消す ---------------------------------------
+  # ---- reload : lisp/ personal/ user-lisp/ を削除してから再 tangle し、孤立した生成物も消す ---------------------------------------
   # README.org を新しい Claude の出力に差し替えた後に使う。古いバイトコンパイル済み
   # モジュールが、新しく tangle した .el を覆い隠さないことを保証するためである。
   # このターゲットは、ソースには存在しない警告をディスク上の古いモジュールが出すという
@@ -1301,7 +1278,7 @@ git diff README.org   # 差分を確認してコミットする
   # make は起動時に読んだ古い定義のまま動き続けるため、書き換わったと分かったら、新しい
   # Makefile でもう一度 reload を走らせる。無限に繰り返さないよう、2 回目は RELOAD_REEXEC を立てる。
   MAKEFILE_SUM := $(shell cksum < "$(firstword $(MAKEFILE_LIST))" 2>/dev/null)
-  reload: clean tangle check-cookies clean-orphans
+  reload: clean-generated tangle check-cookies clean-orphans
 	@echo "[reload] on-disk modules now reflect $(ALL_ORGS); restart Emacs to load."
 	@if [ "$$(cksum < "$(firstword $(MAKEFILE_LIST))")" != "$(MAKEFILE_SUM)" ] && [ -z "$$RELOAD_REEXEC" ]; then \
   	  echo "[reload] Makefile が更新されたため、新しい Makefile でもう一度 reload を実行します"; \
@@ -1604,6 +1581,47 @@ git diff README.org   # 差分を確認してコミットする
   .PHONY: verify
   verify: check-packages lint check-bytecomp check-cheatsheet smoketest
 	@echo "[verify] all checks passed"
+
+  # ---- clean-straight-build : straight のビルド結果（パッケージの .elc など）だけを消す ------------
+  # straight/build-NN.M/ は、Emacs のバージョン番号（32.0 など）だけで場所が決まる。開発版を作り直して
+  # 番号が同じだと、古い Emacs が作った .elc が使われ続ける。ここで消すと、次の make compile が作り直す。
+  # clone（straight/repos/）は消さない。
+  .PHONY: clean-straight-build
+  clean-straight-build:
+	@[ -n "$(MY_D_CACHE_DIR)" ] && [ -d "$(MY_D_CACHE_DIR)/straight" ] || { \
+  	  echo "[clean-straight-build] $(MY_D_CACHE_DIR)/straight がありません"; exit 1; }
+	@echo "[clean-straight-build] remove $(MY_D_CACHE_DIR)/straight/build-* (repos/ は残す)"
+	@rm -rf "$(MY_D_CACHE_DIR)"/straight/build-*
+
+  # ---- pipeline : Org 文書を直したあとの一連の作業を、順に実行する --------------------------
+  # reload → compile → verify → restart-daemon。どれかが失敗したら、そこで止まる（デーモンも再起動しない）。
+  # reload は途中で Makefile 自身を書き換えることがあるので、各段は $(MAKE) で別に起動する。
+  # デーモンを再起動したくないときは RESTART_DAEMON=0 を付ける。
+  # Emacs を作り直したあとは REBUILD_PACKAGES=1 を付ける（最初に clean-straight-build を実行する）。
+  RESTART_DAEMON ?= 1
+  REBUILD_PACKAGES ?= 0
+  DAEMON_LABEL   ?= com.ac1965.emacs-daemon
+  .PHONY: pipeline restart-daemon
+  pipeline:
+	@if [ "$(REBUILD_PACKAGES)" = "1" ]; then $(MAKE) clean-straight-build; fi
+	@$(MAKE) reload
+	@$(MAKE) compile
+	@$(MAKE) verify
+	@if [ "$(RESTART_DAEMON)" = "1" ]; then $(MAKE) restart-daemon; \
+  	else echo "[pipeline] RESTART_DAEMON=0 のため、デーモンは再起動しません"; fi
+	@echo "[pipeline] done"
+
+  # ---- restart-daemon : launchd のデーモンを再起動し、emacsclient が応答するまで待つ --------------
+  # plist はこのリポジトリの管理外。launchd に $(DAEMON_LABEL) が無ければ、案内を出して失敗する。
+  restart-daemon:
+	@launchctl print "gui/$$(id -u)/$(DAEMON_LABEL)" >/dev/null 2>&1 || { \
+  	  echo "[restart-daemon] launchd に $(DAEMON_LABEL) がありません"; exit 1; }
+	@launchctl kickstart -k "gui/$$(id -u)/$(DAEMON_LABEL)"
+	@echo "[restart-daemon] 再起動しました。応答を待ちます"
+	@for i in $$(seq 1 60); do \
+  	  if [ "$$(emacsclient -e t 2>/dev/null)" = "t" ]; then echo "[restart-daemon] emacsclient -e t: t"; exit 0; fi; \
+  	  sleep 1; \
+  	done; echo "[restart-daemon] 60 秒待っても応答がありません"; exit 1
 
   # ---- lint : check-tangle + check-emphasis + check-cookies + check-fboundp-guards + check-modules + check-orphans +
   # check-docs + checkdoc をまとめて実行 -----------------------------------------------------------
@@ -2204,6 +2222,23 @@ make lint
 #+NAME: changelog
 #+begin_src text :tangle ChangeLog :comments no
 2026-12-15  YAMASHITA Takao  <tjy1965@gmail.com>
+
+	* README.org (Makefile: clean-generated, reload), org/tools.org (reload.py): make reload が、
+	最初に lisp/、personal/、user-lisp/ をディレクトリごと削除してから tangle するようにした。
+	新しいターゲット clean-generated がその削除を行う。これまでは *.elc だけを消していた。
+	scripts/reload.py も同じ動きにそろえた（--only clean-generated を追加）。
+	AGENTS.md の make reload の説明も直した。
+
+	* README.org (Makefile): 使われていない onepass-init と、その変数 STRICT_BYTE_WARN、
+	NATIVE_COMPILE、EVAL_STRICT、EVAL_NATIVE を削除した。引数なしの make は、help を表示する。
+	* README.org (Makefile): distclean-deps と、それだけが使う MY_D_CACHE_DIR を削除した。
+	キャッシュの作り直しは、手で消してから make reload → make thaw → make compile を実行する。
+	* README.org (Makefile: pipeline, restart-daemon): Org 文書を直したあとの reload、compile、verify、
+	デーモンの再起動を、順に実行する pipeline を足した。途中で失敗したら、そこで止まる。
+	RESTART_DAEMON=0 で再起動を省ける。
+	* README.org (Makefile: clean-straight-build, pipeline): Emacs を作り直したあとは、straight/build-*
+	が古い .elc のまま残るので、それだけを消す clean-straight-build を足した。pipeline に
+	REBUILD_PACKAGES=1 を付けると、最初にそれを実行する。
 
 	* org/ui.org (ui-visual-aids) (ui-visual-aids--enable-in-open-buffers): アイドル時間に
 	ロードされたとき、すでに開いているバッファでは prog-mode-hook と text-mode-hook が

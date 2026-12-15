@@ -515,7 +515,7 @@ X が解決できるかどうかは、次のいずれかを満たすかで判定
 
 使うのは、 =make= が使えない環境や、 =reload= を別のツール（エディタのタスク、CI、
 ファイル監視スクリプトなど）から呼びたいときです。動きは、Makefile の =reload=
-ターゲット（ =clean= → =tangle= → =check-cookies= → =clean-orphans= ）を、そのまま再現します。
+ターゲット（ =clean-generated= → =tangle= → =check-cookies= → =clean-orphans= ）を、そのまま再現します。
 
 ** 挙動
 
@@ -523,7 +523,7 @@ X が解決できるかどうかは、次のいずれかを満たすかで判定
 
 | ステップ | Makefile | reload.py |
 |----------+----------+-----------|
-| clean | =lisp/= と =personal/= の下の =*.elc= を削除 | =clean()= |
+| clean-generated | =lisp/= 、 =personal/= 、 =user-lisp/= をディレクトリごと削除 | =clean_generated()= |
 | tangle | =emacs -Q --batch= で =org-babel-tangle-file= | =tangle()= |
 | check-cookies | 各 =.el= の 1 行目に =lexical-binding: t= があるかを検証 | =check_cookies()= |
 | clean-orphans | tangle 先でなくなった生成物を削除（ =scripts/orphans.el= ） | =clean_orphans()= |
@@ -536,9 +536,9 @@ X が解決できるかどうかは、次のいずれかを満たすかで判定
   =~/.local/bin/emacs= がバンドルの外では動かないため、既定値を
   =/Applications/Emacs.app/Contents/MacOS/Emacs= とし、存在すれば、それを優先します。
   環境変数がはっきり指定されていれば、そちらを優先します。
-- clean は「削除に失敗しても続ける」ようにしています（Makefile の =|| true= と同じ考え方です）。tangle の前に
-  =.elc= が残っていると、新しい =.el= を、古いバイトコンパイルの結果が覆い隠してしまうので、削除は
-  できる範囲でも、実行する価値があります。
+- clean-generated は「削除に失敗しても続ける」ようにしています。tangle の前に =.elc= が残っていると、
+  新しい =.el= を、古いバイトコンパイルの結果が覆い隠してしまうので、削除はできる範囲でも、実行する価値があります。
+  ディレクトリごと消すので、tangle 先でなくなった古い =.el= も残りません。
 - check-cookies で 1 件でも欠けていれば、終了コード 1 で終わります。CI に組み込めます。
 
 ** 使い方
@@ -564,9 +564,9 @@ python3 scripts/reload.py --only check-cookies
 
 #+begin_src python
   #!/usr/bin/env python3
-  """make reload equivalent: clean *.elc -> tangle README.org and org/*.org -> check cookies -> clean orphans.
+  """make reload equivalent: clean generated dirs -> tangle README.org and org/*.org -> check cookies -> clean orphans.
 
-  This mirrors the Makefile `reload` target (clean -> tangle -> check-cookies
+  This mirrors the Makefile `reload` target (clean-generated -> tangle -> check-cookies
   -> clean-orphans)
   without requiring `make`.  It is intentionally dependency-free (standard library
   only) so it can run in minimal environments and be invoked from editors, CI, or
@@ -633,6 +633,18 @@ python3 scripts/reload.py --only check-cookies
       print(f"[clean] removed {removed} .elc file(s) under "
             f"{lisp_dir}, {personal_dir} and {user_lisp_dir}")
       return removed
+
+
+  def clean_generated(lisp_dir: Path, personal_dir: Path, user_lisp_dir: Path) -> None:
+      """Delete lisp/, personal/ and user-lisp/ themselves (the Makefile `clean-generated').
+
+      All three hold only tangled output, so the next tangle rebuilds them.
+      Best-effort: a failure to delete is never fatal.
+      """
+      for base in (lisp_dir, personal_dir, user_lisp_dir):
+          if base.is_dir():
+              shutil.rmtree(base, ignore_errors=True)
+      print(f"[clean-generated] removed {lisp_dir}, {personal_dir} and {user_lisp_dir}")
 
 
   # --- Step 2: tangle ---------------------------------------------------------
@@ -731,7 +743,7 @@ python3 scripts/reload.py --only check-cookies
   # --- Orchestration ----------------------------------------------------------
   def main(argv: list[str] | None = None) -> int:
       parser = argparse.ArgumentParser(
-          description="make reload equivalent (clean -> tangle -> check-cookies)")
+          description="make reload equivalent (clean-generated -> tangle -> check-cookies)")
       parser.add_argument(
           "--root", type=Path, default=Path.cwd(),
           help="repository root containing README.org (default: current dir)")
@@ -748,7 +760,7 @@ python3 scripts/reload.py --only check-cookies
           "--user-lisp", default="user-lisp",
           help="user-lisp directory, relative to --root (default: user-lisp)")
       parser.add_argument(
-          "--only", choices=("clean", "tangle", "check-cookies", "clean-orphans"),
+          "--only", choices=("clean", "clean-generated", "tangle", "check-cookies", "clean-orphans"),
           help="run only one step instead of the full reload")
       args = parser.parse_args(argv)
 
@@ -762,6 +774,9 @@ python3 scripts/reload.py --only check-cookies
       if args.only == "clean":
           clean(lisp_dir, personal_dir, user_lisp_dir)
           return 0
+      if args.only == "clean-generated":
+          clean_generated(lisp_dir, personal_dir, user_lisp_dir)
+          return 0
       if args.only == "tangle":
           tangle_all(emacs, org)
           return 0
@@ -771,8 +786,8 @@ python3 scripts/reload.py --only check-cookies
           clean_orphans(emacs, root, org)
           return 0
 
-      # Full reload: clean -> tangle -> check-cookies -> clean-orphans.
-      clean(lisp_dir, personal_dir, user_lisp_dir)
+      # Full reload: clean-generated -> tangle -> check-cookies -> clean-orphans.
+      clean_generated(lisp_dir, personal_dir, user_lisp_dir)
       tangle_all(emacs, org)
       rc = check_cookies(lisp_dir)
       if rc == 0:

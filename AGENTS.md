@@ -171,8 +171,8 @@ YYYY-MM-DD  氏名  <メールアドレス>
 
 | Target | 内容 |
 |---|---|
-| `make reload` | `clean` + `tangle` + `check-cookies` + `clean-orphans`。単独の `tangle` より推奨 |
-| `make compile` | `lisp/`・`personal/`・`user-lisp/` を byte-compile と native-compile する（起動が約 0.1 秒速くなる）。`reload` が `*.elc` を消すので、そのあとに実行する |
+| `make reload` | `clean-generated`（`lisp/`・`personal/`・`user-lisp/` をディレクトリごと削除）+ `tangle` + `check-cookies` + `clean-orphans`。単独の `tangle` より推奨 |
+| `make compile` | `lisp/`・`personal/`・`user-lisp/` を byte-compile と native-compile する（起動が約 0.1 秒速くなる）。`reload` が `*.elc` ごとディレクトリを消すので、そのあとに実行する |
 | `make freeze` | 全パッケージの commit を `versions/default.el` に書き出す。更新して `make verify` を通したあとに実行し、コミットする |
 | `make thaw` | `versions/default.el` の commit にパッケージを戻す。キャッシュを消して作り直したときに実行する（clone は full なので古い commit も取れる） |
 | `make lint` | `check-tangle`、`check-emphasis`、`check-cookies`、`check-fboundp-guards`、`check-modules`、`check-orphans`、`check-docs`、`checkdoc` |
@@ -183,6 +183,9 @@ YYYY-MM-DD  氏名  <メールアドレス>
 | `make verify` | `check-packages` + `lint` + `check-bytecomp` + `check-cheatsheet` + `smoketest`。コミット前の確認 |
 | `make test-fresh` | 一時ディレクトリへ clone し、README の手順で組み立てて動くかを確かめる（数分） |
 | `make stage` | `README.org`、`org`、`AGENTS.md` などの追跡対象だけを `git add -A` する |
+| `make pipeline` | `reload` → `compile` → `verify` → `restart-daemon` を順に実行する。途中で失敗したら止まる。`RESTART_DAEMON=0` で再起動を省く。Emacs を作り直したあとは `REBUILD_PACKAGES=1` で、最初に `clean-straight-build` も実行する |
+| `make clean-straight-build` | `straight/build-*`（パッケージの `.elc` など）だけを消す。clone は残す。次の `make compile` が作り直す |
+| `make restart-daemon` | launchd のデーモンを再起動し、`emacsclient -e t` が `t` を返すまで待つ |
 | `make install-hooks` | pre-commit（`make reload && make lint`）を入れる。`SKIP_HOOKS=1 git commit` で飛ばせる |
 | `make cheatsheet` | キーバインド一覧の SVG を、実際のキーマップから書き直す |
 
