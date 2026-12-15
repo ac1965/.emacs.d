@@ -1422,7 +1422,8 @@ git diff README.org   # 差分を確認してコミットする
   # native-compile の子プロセスは init を読まないので、leaf と defhydra のマクロを知らない。先に読ませないと、
   # それらを使うファイルの一部が、関数呼び出しのまま .eln になり、起動時に void-variable で失敗する。
   # straight のパッケージを native-compile するときの警告（nano-modeline、org-roam など、他人のコードの
-  # 「関数が未定義」）は、こちらでは直せないので、silent にして出さない。
+  # 「関数が未定義」）は、こちらでは直せないので、出さない。報告の設定（silent）だけでは足りない。待っている間に
+  # core-native がアイドル時間に設定を t へ戻すので、警告の種類（native-compiler）そのものも抑える。
   .PHONY: compile
   compile:
 	@echo "[compile] byte-compile + native-compile ($(LISPDIR) $(PERSONALDIR) $(USERLISPDIR))"
@@ -1430,7 +1431,7 @@ git diff README.org   # 差分を確認してコミットする
   	  for f in "$$cache"/build-*-cache.el; do [ -f "$$f" ] && cp "$$f" "$$f.bak"; done; \
   	  $(EMACS_BATCH) -l "$(EARLY)" -l "$(INIT)" \
   	    --eval "(setq native-comp-async-on-battery-power t)" \
-  	    --eval "(setq native-comp-async-report-warnings-errors 'silent)" \
+  	    --eval "(setq native-comp-async-report-warnings-errors 'silent warning-suppress-types (cons '(native-compiler) warning-suppress-types) warning-suppress-log-types (cons '(native-compiler) warning-suppress-log-types))" \
   	    --eval "(setq native-comp-async-env-modifier-form '(progn (require 'leaf) (require 'leaf-keywords) (leaf-keywords-init) (require 'straight nil t) (require 'hydra nil t)))" \
   	    --eval "(let ((dirs (seq-filter #'file-directory-p (list \"$(LISPDIR)\" \"$(PERSONALDIR)\" \"$(USERLISPDIR)\")))) (dolist (d dirs) (byte-recompile-directory d 0)) (when (and (fboundp 'native-comp-available-p) (native-comp-available-p)) (native-compile-async dirs 'recursively)))" \
   	    --eval "(when (fboundp 'comp--async-runnings) (while (or (bound-and-true-p comp-files-queue) (> (comp--async-runnings) 0)) (accept-process-output nil 0.5)))" \
@@ -1606,13 +1607,22 @@ git diff README.org   # 差分を確認してコミットする
   DAEMON_LABEL   ?= com.ac1965.emacs-daemon
   .PHONY: pipeline restart-daemon
   pipeline:
-	@if [ "$(REBUILD_PACKAGES)" = "1" ]; then $(MAKE) clean-straight-build; fi
+	@echo "[pipeline] 開始。順番: (0) パッケージのビルド結果を消す（REBUILD_PACKAGES=1 のときだけ）"
+	@echo "[pipeline]        (1) reload  (2) compile  (3) verify  (4) デーモンの再起動（RESTART_DAEMON=1 のとき）"
+	@if [ "$(REBUILD_PACKAGES)" = "1" ]; then \
+  	  echo ""; echo "[pipeline 0/4] パッケージのビルド結果（straight/build-*）を消します。Emacs 本体を作り直したあとの古い .elc を使わないため"; \
+  	  $(MAKE) clean-straight-build; \
+  	else echo "[pipeline 0/4] パッケージのビルド結果は消しません（消すときは REBUILD_PACKAGES=1）"; fi
+	@echo ""; echo "[pipeline 1/4] reload: lisp/ personal/ user-lisp/ を消して、Org 文書から作り直します"
 	@$(MAKE) reload
+	@echo ""; echo "[pipeline 2/4] compile: 作り直した .el を byte-compile と native-compile します（数分かかることがあります）"
 	@$(MAKE) compile
+	@echo ""; echo "[pipeline 3/4] verify: 静的検査、バイトコンパイルの警告、キー一覧、起動テストを行います（約 2 分）"
 	@$(MAKE) verify
-	@if [ "$(RESTART_DAEMON)" = "1" ]; then $(MAKE) restart-daemon; \
-  	else echo "[pipeline] RESTART_DAEMON=0 のため、デーモンは再起動しません"; fi
-	@echo "[pipeline] done"
+	@echo ""; if [ "$(RESTART_DAEMON)" = "1" ]; then \
+  	  echo "[pipeline 4/4] restart-daemon: Emacs のデーモンを再起動し、応答を待ちます"; $(MAKE) restart-daemon; \
+  	else echo "[pipeline 4/4] RESTART_DAEMON=0 のため、デーモンは再起動しません"; fi
+	@echo ""; echo "[pipeline] 完了。すべての段が成功しました"
 
   # ---- restart-daemon : launchd のデーモンを再起動し、emacsclient が応答するまで待つ --------------
   # plist はこのリポジトリの管理外。launchd に $(DAEMON_LABEL) が無ければ、案内を出して失敗する。
@@ -2242,9 +2252,18 @@ make lint
 	* README.org (Makefile: clean-straight-build, pipeline): Emacs を作り直したあとは、straight/build-*
 	が古い .elc のまま残るので、それだけを消す clean-straight-build を足した。pipeline に
 	REBUILD_PACKAGES=1 を付けると、最初にそれを実行する。
+	* README.org (Makefile: pipeline): 各段の前に、段の番号（0/4 から 4/4）と、何をするかの説明を
+	表示するようにした。
 	* README.org (Makefile: compile): make compile が、straight のパッケージの native-compile の警告
 	（他人のコードの「関数が未定義」）を大量に出していたので、native-comp-async-report-warnings-errors を
 	silent にした。このリポジトリ自身のファイルの警告は、check-bytecomp が検出する。
+	警告が残ったため、warning-suppress-types に native-compiler も加えた（待ち時間のアイドル処理が
+	報告の設定を t に戻すため）。
+
+	* org/ui.org (ui-macos): バッチ実行では system-taskbar-mode を有効にしないようにした。有効にすると、
+	Emacs 本体の入力待ち（ns_select_1）が止まり、make verify の smoketest が 300 秒で
+	タイムアウトしていた（Emacs とパッケージを作り直したあとに再現した）。
+	バッチには Dock が無く、有効にしても意味がない。判定は noninteractive で行う。
 
 	* org/ui.org (ui-visual-aids) (ui-visual-aids--enable-in-open-buffers): アイドル時間に
 	ロードされたとき、すでに開いているバッファでは prog-mode-hook と text-mode-hook が
