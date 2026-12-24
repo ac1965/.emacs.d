@@ -183,7 +183,7 @@ YYYY-MM-DD  氏名  <メールアドレス>
 | `make verify` | `check-packages` + `lint` + `check-bytecomp` + `check-cheatsheet` + `smoketest`。コミット前の確認 |
 | `make test-fresh` | 一時ディレクトリへ clone し、README の手順で組み立てて動くかを確かめる（数分） |
 | `make stage` | `README.org`、`org`、`AGENTS.md` などの追跡対象だけを `git add -A` する |
-| `make pipeline` | `reload` → `compile` → `verify` → `restart-daemon` を順に実行する。途中で失敗したら止まる。`RESTART_DAEMON=0` で再起動を省く。Emacs を作り直したあとは `REBUILD_PACKAGES=1` で、最初に `clean-straight-build` も実行する |
+| `make pipeline` | `reload` → `compile` → `verify` → `restart-daemon` を順に実行する。途中で失敗したら止まる。`RESTART_DAEMON=0` で再起動を省く。Emacs を作り直したあとは `REBUILD_PACKAGES=1` で、最初に `clean-straight-build` も実行する。パッケージの clone が無いときは、`compile` の前に `thaw` を実行する |
 | `make clean-straight-build` | `straight/build-*`（パッケージの `.elc` など）だけを消す。clone は残す。次の `make compile` が作り直す |
 | `make restart-daemon` | launchd のデーモンを再起動し、`emacsclient -e t` が `t` を返すまで待つ |
 | `make install-hooks` | pre-commit（`make reload && make lint`）を入れる。`SKIP_HOOKS=1 git commit` で飛ばせる |

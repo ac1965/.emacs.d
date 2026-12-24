@@ -1593,19 +1593,23 @@ git diff README.org   # 差分を確認してコミットする
   # ---- clean-straight-build : straight のビルド結果（パッケージの .elc など）だけを消す ------------
   # straight/build-NN.M/ は、Emacs のバージョン番号（32.0 など）だけで場所が決まる。開発版を作り直して
   # 番号が同じだと、古い Emacs が作った .elc が使われ続ける。ここで消すと、次の make compile が作り直す。
-  # clone（straight/repos/）は消さない。
+  # clone（straight/repos/）は消さない。straight/ が無いとき（キャッシュを消したあと）は、消すものが
+  # 無いだけなので、失敗にしない。
   .PHONY: clean-straight-build
   clean-straight-build:
-	@[ -n "$(MY_D_CACHE_DIR)" ] && [ -d "$(MY_D_CACHE_DIR)/straight" ] || { \
-  	  echo "[clean-straight-build] $(MY_D_CACHE_DIR)/straight がありません"; exit 1; }
-	@echo "[clean-straight-build] remove $(MY_D_CACHE_DIR)/straight/build-* (repos/ は残す)"
-	@rm -rf "$(MY_D_CACHE_DIR)"/straight/build-*
+	@[ -n "$(MY_D_CACHE_DIR)" ] || { echo "[clean-straight-build] キャッシュの場所が分かりません"; exit 1; }
+	@if [ -d "$(MY_D_CACHE_DIR)/straight" ]; then \
+  	  echo "[clean-straight-build] remove $(MY_D_CACHE_DIR)/straight/build-* (repos/ は残す)"; \
+  	  rm -rf "$(MY_D_CACHE_DIR)"/straight/build-*; \
+  	else echo "[clean-straight-build] $(MY_D_CACHE_DIR)/straight が無いので、消すものはありません"; fi
 
   # ---- pipeline : Org 文書を直したあとの一連の作業を、順に実行する --------------------------
   # reload → compile → verify → restart-daemon。どれかが失敗したら、そこで止まる（デーモンも再起動しない）。
   # reload は途中で Makefile 自身を書き換えることがあるので、各段は $(MAKE) で別に起動する。
   # デーモンを再起動したくないときは RESTART_DAEMON=0 を付ける。
   # Emacs を作り直したあとは REBUILD_PACKAGES=1 を付ける（最初に clean-straight-build を実行する）。
+  # パッケージの clone（straight/repos/）が無いときは、compile の前に thaw を実行する。先に compile すると、
+  # versions/default.el の commit ではなく、最新の版が入るため。
   RESTART_DAEMON ?= 1
   REBUILD_PACKAGES ?= 0
   DAEMON_LABEL   ?= com.ac1965.emacs-daemon
@@ -1619,6 +1623,10 @@ git diff README.org   # 差分を確認してコミットする
   	else echo "[pipeline 0/4] パッケージのビルド結果は消しません（消すときは REBUILD_PACKAGES=1）"; fi
 	@echo ""; echo "[pipeline 1/4] reload: lisp/ personal/ user-lisp/ を消して、Org 文書から作り直します"
 	@$(MAKE) reload
+	@if [ ! -d "$${XDG_CACHE_HOME:-$$HOME/.cache}/emacs/straight/repos" ] && [ -f "$(ROOT)/versions/default.el" ]; then \
+  	  echo ""; echo "[pipeline] パッケージがまだ無いので、versions/default.el の版を取得します（thaw。時間がかかります）"; \
+  	  $(MAKE) thaw; \
+  	fi
 	@echo ""; echo "[pipeline 2/4] compile: 作り直した .el を byte-compile と native-compile します（数分かかることがあります）"
 	@$(MAKE) compile
 	@echo ""; echo "[pipeline 3/4] verify: 静的検査、バイトコンパイルの警告、キー一覧、起動テストを行います（約 2 分）"
@@ -2238,6 +2246,13 @@ make lint
 
 #+NAME: changelog
 #+begin_src text :tangle ChangeLog :comments no
+2026-12-24  YAMASHITA Takao  <tjy1965@gmail.com>
+
+	* README.org (Makefile: clean-straight-build): キャッシュに straight/ が無いと、失敗して
+	make pipeline REBUILD_PACKAGES=1 が最初の段で止まっていた。消すものが無いと表示して、成功するようにした。
+	* README.org (Makefile: pipeline): パッケージの clone が無いときは、compile の前に thaw を実行して、
+	versions/default.el の版を取得するようにした。
+
 2026-12-15  YAMASHITA Takao  <tjy1965@gmail.com>
 
 	* README.org (Makefile: clean-generated, reload), org/tools.org (reload.py): make reload が、
