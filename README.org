@@ -1449,7 +1449,8 @@ git diff README.org   # 差分を確認してコミットする
   # freeze は force（t）で呼ぶ。引数なしだと、全 clone が push 済みかを確かめ、確かめられないとバッチでは
   # プロンプトを出せずに失敗する（この設定の clone は読み取り専用で、push しない）。
   # dev-lsp-eglot は core-switches が選んだときだけ読まれ、lsp-snippet は eglot のロード後に登録されるので、
-  # init を読むだけでは lockfile に載らない。freeze の前に dev-lsp-eglot と eglot を読み込む。
+  # init を読むだけでは lockfile に載らず、空のキャッシュでは clone もされない。freeze と thaw の前に
+  # dev-lsp-eglot と eglot を読み込む。
   # 更新の流れ: straight-pull-all → make compile → make verify → make freeze → コミット。
   # 作り直しの流れ: make reload → make thaw → make compile。
   .PHONY: freeze thaw
@@ -1466,7 +1467,7 @@ git diff README.org   # 差分を確認してコミットする
 	@echo "[thaw] versions/default.el の commit にパッケージを戻す"
 	@cache="$${XDG_CACHE_HOME:-$$HOME/.cache}/emacs/straight"; \
   	  for f in "$$cache"/build-*-cache.el; do [ -f "$$f" ] && cp "$$f" "$$f.bak"; done; \
-  	  $(EMACS_BATCH) -l "$(EARLY)" -l "$(INIT)" --eval "(straight-thaw-versions)"; rc=$$?; \
+  	  $(EMACS_BATCH) -l "$(EARLY)" -l "$(INIT)" --eval "(progn (require 'dev-lsp-eglot) (require 'eglot) (straight-thaw-versions))"; rc=$$?; \
   	  for f in "$$cache"/build-*-cache.el.bak; do [ -f "$$f" ] && mv "$$f" "$${f%.bak}"; done; exit $$rc
 	@$(MAKE) --no-print-directory check-packages
 
@@ -1608,7 +1609,7 @@ git diff README.org   # 差分を確認してコミットする
   # reload は途中で Makefile 自身を書き換えることがあるので、各段は $(MAKE) で別に起動する。
   # デーモンを再起動したくないときは RESTART_DAEMON=0 を付ける。
   # Emacs を作り直したあとは REBUILD_PACKAGES=1 を付ける（最初に clean-straight-build を実行する）。
-  # パッケージの clone（straight/repos/）が無いときは、compile の前に thaw を実行する。先に compile すると、
+  # clone されていないパッケージがあるときは、compile の前に thaw を実行する。先に compile すると、
   # versions/default.el の commit ではなく、最新の版が入るため。
   RESTART_DAEMON ?= 1
   REBUILD_PACKAGES ?= 0
@@ -1623,8 +1624,8 @@ git diff README.org   # 差分を確認してコミットする
   	else echo "[pipeline 0/4] パッケージのビルド結果は消しません（消すときは REBUILD_PACKAGES=1）"; fi
 	@echo ""; echo "[pipeline 1/4] reload: lisp/ personal/ user-lisp/ を消して、Org 文書から作り直します"
 	@$(MAKE) reload
-	@if [ ! -d "$${XDG_CACHE_HOME:-$$HOME/.cache}/emacs/straight/repos" ] && [ -f "$(ROOT)/versions/default.el" ]; then \
-  	  echo ""; echo "[pipeline] パッケージがまだ無いので、versions/default.el の版を取得します（thaw。時間がかかります）"; \
+	@if ! $(MAKE) --no-print-directory check-packages >/dev/null 2>&1; then \
+  	  echo ""; echo "[pipeline] 足りないパッケージがあるので、versions/default.el の版を取得します（thaw。時間がかかります）"; \
   	  $(MAKE) thaw; \
   	fi
 	@echo ""; echo "[pipeline 2/4] compile: 作り直した .el を byte-compile と native-compile します（数分かかることがあります）"
@@ -2250,8 +2251,10 @@ make lint
 
 	* README.org (Makefile: clean-straight-build): キャッシュに straight/ が無いと、失敗して
 	make pipeline REBUILD_PACKAGES=1 が最初の段で止まっていた。消すものが無いと表示して、成功するようにした。
-	* README.org (Makefile: pipeline): パッケージの clone が無いときは、compile の前に thaw を実行して、
-	versions/default.el の版を取得するようにした。
+	* README.org (Makefile: pipeline): clone されていないパッケージがあるときは、compile の前に thaw を
+	実行して、versions/default.el の版を取得するようにした。
+	* README.org (Makefile: thaw): 空のキャッシュから thaw すると lsp-snippet が clone されず、
+	check-packages が失敗していた。freeze と同じく、dev-lsp-eglot と eglot を読み込んでから実行するようにした。
 
 2026-12-15  YAMASHITA Takao  <tjy1965@gmail.com>
 
