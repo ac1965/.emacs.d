@@ -511,7 +511,7 @@ X が解決できるかどうかは、次のいずれかを満たすかで判定
 
 =make reload= と同じことを行う、単独の Python スクリプトです。 =make= や
 =README.org= の中の Makefile の定義に頼らず、 =python3 scripts/reload.py= だけで
-「古い =.elc= を削除 → tangle → lexical-binding クッキーの検証」を実行します。
+「生成ディレクトリを削除 → tangle → lexical-binding クッキーの検証 → 孤立した生成物の削除」を実行します。
 
 使うのは、 =make= が使えない環境や、 =reload= を別のツール（エディタのタスク、CI、
 ファイル監視スクリプトなど）から呼びたいときです。動きは、Makefile の =reload=
@@ -3530,12 +3530,19 @@ make check-cheatsheet    # 書き出さずに、コミット済みの SVG が今
     '(ui-keymap--startup-init           ; depth 0: リーダーのマップを作り、基本のキーを入れる
       ac1965--bind-leader-keys          ; depth 10: personal のキー
       dev-apple-music--init             ; depth 10: M-SPC a a（hydra）
-      dev-lsp-bridge--bind-keys         ; depth 90: M-SPC c a / r / f
-      utils-buffers--bind-keys          ; depth 90: M-SPC k
-      orgx-extensions--bind-roam-keys   ; depth 90: M-SPC o r / i / b / n
-      dev-term--bind-keys               ; depth 90: M-SPC a v
+      dev-ai--bind-keys                 ; depth 90: M-SPC a c / C
       dev-docker--bind-keys             ; depth 90: M-SPC a d
+      dev-lsp-bridge--bind-keys         ; depth 90: M-SPC c a / r / f
       dev-music--bind-keys              ; depth 90: M-SPC a m
+      dev-navigation--bind-keys         ; depth 90: M-SPC c のコード移動
+      dev-run--bind-keys                ; depth 90: M-SPC c t / T / D / B
+      dev-term--bind-keys               ; depth 90: M-SPC a v
+      orgx-core--bind-keys              ; depth 90: M-SPC o の A / I / O / C / Q / D
+      orgx-extensions--bind-keys        ; depth 90: M-SPC o l
+      orgx-extensions--bind-roam-keys   ; depth 90: M-SPC o r / i / b / n
+      ui-utils--bind-helpful-keys       ; depth 90: M-SPC h .
+      utils-buffers--bind-keys          ; depth 90: M-SPC k
+      vcs-core--bind-keys               ; depth 90: M-SPC g
       ui-window--bind-tab-keys)         ; depth 90: M-SPC w t / x / [ / ] / T / .（と s-[ / s-]）
     "リーダーのキーを `after-init-hook' で入れる関数を、実行順（depth の小さい順）に並べたもの。
 バッチ実行では、init.el を `-l' で読み込むときには `after-init-hook' が既に終わっているため、
@@ -3559,6 +3566,8 @@ make check-cheatsheet    # 書き出さずに、コミット済みの SVG が今
             (ui-global-keys--startup-init)
             ;; s-[ / s-] は ui-window が `keymap-global-set' で入れる。
             (when (fboundp 'ui-window--bind-tab-keys) (ui-window--bind-tab-keys))
+            ;; s-\\ は personal の ac1965 が `keymap-global-set' で入れる。
+            (when (fboundp 'ac1965--bind-minimap-key) (ac1965--bind-minimap-key))
             (setq rows (cheatsheet--walk (current-global-map) [])))
         (use-global-map old))
       (let ((tr (keymap-lookup key-translation-map "C-h")))
@@ -4304,7 +4313,7 @@ make bench-startup BENCH_ARGS="--runs 8 --save"      # 8 回測り、結果を�
 :END:
 
 =make install-hooks= が、 =.git/hooks/pre-commit= に入れる Git のフックです。コミットの前に、
-=make reload= で tangle し直し、 =make lint= を通します。
+ステージした内容を一時ディレクトリへ取り出し、そこで tangle して =make lint= を通します。
 
 *なぜ必要か*
 
@@ -4312,6 +4321,9 @@ make bench-startup BENCH_ARGS="--runs 8 --save"      # 8 回測り、結果を�
 正本は =README.org= と =org/*.org= です。正本を編集したのに、 =make reload= を忘れて検査すると、
 古い生成ファイルを検査してしまい、検査が通ったように見えます。このフックは、コミットの前に必ず
 tangle し直すので、その取り違えを防ぎます。
+
+作業ツリーではなく、ステージした内容を検査します。作業ツリーには触れないので、 =make compile= で作った
+=.elc= は残り、手元の生成ファイルも更新されません（更新するのは =make reload= です）。
 
 *使い方*
 
@@ -4327,12 +4339,12 @@ SKIP_HOOKS=1 git commit -m "..."   # 急ぐときだけ、フックを飛ばす
 #+NAME: pre-commit-src
 #+begin_src sh
   #!/bin/sh
-  # pre-commit: コミットの前に、tangle し直して静的検査（make lint）を通す。
+  # pre-commit: ステージした内容を一時ディレクトリで tangle し、静的検査（make lint）を通す。
   # `make install-hooks` が .git/hooks/pre-commit へ入れる。急ぐときは SKIP_HOOKS=1 git commit ...
   #
   # 生成ファイル（lisp/ personal/ user-lisp/ scripts/ init.el など）は .gitignore の対象で、
-  # コミットされない。正本は README.org と org/*.org なので、コミットの前に tangle し直して、
-  # 正本の編集が検査を通ることを確かめる。
+  # コミットされない。正本は README.org と org/*.org なので、コミットされる内容を tangle して、
+  # 検査を通ることを確かめる。作業ツリーには触れない（.elc と生成ファイルはそのまま）。
 
   [ -n "$SKIP_HOOKS" ] && exit 0
 
@@ -4343,9 +4355,20 @@ SKIP_HOOKS=1 git commit -m "..."   # 急ぐときだけ、フックを飛ばす
   changed=$(git diff --cached --name-only --diff-filter=ACMR)
   echo "$changed" | grep -Eq '^(README\.org|AGENTS\.md|org/|svg/|Makefile|\.gitignore)' || exit 0
 
-  echo "[pre-commit] make reload && make lint ..."
-  if ! make reload >/dev/null 2>&1; then
-    echo "[pre-commit] make reload が失敗した。make reload を実行して原因を確かめる" >&2
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/pre-commit.XXXXXX") || exit 1
+  trap 'rm -rf "$tmp"' EXIT
+  trap 'exit 1' HUP INT TERM
+  git checkout-index -a --prefix="$tmp/" || exit 1
+  # フックの中では GIT_DIR などが設定されている。一時ディレクトリの外を指さないように外す。
+  unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_PREFIX
+  cd "$tmp" || exit 1
+
+  echo "[pre-commit] tangle && make lint ..."
+  # Makefile も README.org から生成されるので、最初の tangle は make を使わない。
+  if ! "${EMACS:-emacs}" -Q --batch --eval "(require 'ob-tangle)" --eval \
+       '(dolist (f (cons "README.org" (directory-files "org" t "[.]org$"))) (org-babel-tangle-file f))' \
+       >/dev/null 2>&1 || ! make reload >/dev/null 2>&1; then
+    echo "[pre-commit] tangle が失敗した。make reload を実行して原因を確かめる" >&2
     exit 1
   fi
   if ! make lint; then
@@ -4719,7 +4742,8 @@ posframe、ligature、nano-modeline などを、最初のグラフィカルな�
 =org-babel-tangle= は、書き出すファイルを上書きするだけで、tangle 先でなくなったファイルは消しません。
 設定の新旧を行き来したときや、モジュールをまとめたり改名したりしたときに、古い生成物が =lisp/= 、 =personal/= 、
 =scripts/= に残ります。残った =.el= は、 =make check-modules= を失敗させ、 =my:modules= に載っていれば、古いコードを
-ロードしてしまいます。 =make reload= は =*.elc= だけを消すので、これは防げませんでした。
+ロードしてしまいます。 =make reload= は =lisp/= 、 =personal/= 、 =user-lisp/= をディレクトリごと消しますが、
+=scripts/= は消さないので、このスクリプトが残った古い生成物を取り除きます。
 
 *仕組み*
 
