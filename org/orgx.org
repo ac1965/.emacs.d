@@ -114,7 +114,8 @@ Org の土台です。ディレクトリの構成、日々使う設定、保存�
 ロードのときに、ディレクトリを探索しません。 =org-agenda-files= は 2 段階で設定されます。
 
 + 起動のとき、 =org-agenda-files= を読むコードに備えて、最小限の予備（ =inbox.org= ）を設定します。
-+ =after-init-hook= で、 =orgx-agenda-build= がキャッシュした完全なリストに置き換えます。
++ =orgx-agenda= が読み込まれた直後に（ =with-eval-after-load= ）、 =orgx-agenda-build= がキャッシュした完全なリストに置き換えます。
+  =orgx-agenda= は起動のあとに読み込まれるので、 =after-init-hook= では間に合いません。
 
 *保存時の tangle の準備*
 
@@ -146,10 +147,10 @@ Org の土台です。ディレクトリの構成、日々使う設定、保存�
   ;; モジュールのロード時に直接 `directory-files-recursively' で走査することはしない。
   ;; org-agenda-files は 2 段階で設定される。
   ;;
-  ;;   1. after-init-hook が走る前に org-agenda-files を読むコードに備え、最小限の
+  ;;   1. 完全な一覧ができる前に org-agenda-files を読むコードに備え、最小限の
   ;;      フォールバック（inbox.org）を即座に設定する。
   ;;
-  ;;   2. init 後に（利用可能なら）`orgx-agenda-build' を呼び、フォールバックを
+  ;;   2. `orgx-agenda' の読み込み直後に `orgx-agenda-build' を呼び、フォールバックを
   ;;      キャッシュ済みの完全なリストで置き換える。これにより、ロード時の走査を避け、
   ;;      キャッシュを無意味にする二重走査も避けている。
   ;;
@@ -227,14 +228,14 @@ Org の土台です。ディレクトリの構成、日々使う設定、保存�
   ;; Org を遅延ロードするため、この設定は leaf org の :config に置いてはならない。
   ;; :config は (with-eval-after-load 'org ...) へ包まれるため、org が実際にロード
   ;; されるのは after-init より後（.org を開いた時点など）になる。そこでフォールバックを
-  ;; 代入すると、after-init-hook のフェーズ 2 が構築した完全な一覧を、後から
+  ;; 代入すると、フェーズ 2 が構築した完全な一覧を、後から
   ;; inbox.org 1 件で上書きしてしまう。
   ;;
   ;; したがってフェーズ 1 はトップレベルに置き、org-directory ではなく my:d:org を
   ;; 参照する（org 未ロードでも評価できる）。順序は次のとおりである。
   ;;
   ;;   1. モジュールのロード時（ここ）      : inbox.org のみ
-  ;;   2. after-init-hook（フェーズ 2）     : orgx-agenda-build の完全な一覧で置換
+  ;;   2. orgx-agenda のロード直後（フェーズ 2）: orgx-agenda-build の完全な一覧で置換
   ;;   3. org.el のロード時                 : (defcustom org-agenda-files ...) は
   ;;                                          束縛済みの値を上書きしない
   (setq org-agenda-files
@@ -251,7 +252,7 @@ Org の土台です。ディレクトリの構成、日々使う設定、保存�
   ;; - :config は leaf により (with-eval-after-load 'org ...) へ包まれるため、
   ;;   org-directory を参照するフォールバックやキャプチャテンプレートの設定は、
   ;;   org が実際にロードされた時点で確実に実行される。
-  ;; - フェーズ 2 の orgx-core--rebuild-agenda-files は after-init-hook で走り、
+  ;; - フェーズ 2 の orgx-core--rebuild-agenda-files は orgx-agenda のロード直後に走り、
   ;;   orgx-agenda-build（my:d:org を見る。org-directory には依存しない）から
   ;;   完全な一覧を得て org-agenda-files を setq する。org が未ロードでも動作し、
   ;;   後から org.el が (defcustom org-agenda-files ...) を評価しても、既に束縛済みの
@@ -437,7 +438,11 @@ Org の土台です。ディレクトリの構成、日々使う設定、保存�
         (when files
           (setq org-agenda-files files)))))
 
-  (add-hook 'after-init-hook #'orgx-core--rebuild-agenda-files)
+  ;; `orgx-agenda' はこのモジュールより後に（GUI ではアイドル時間に）読み込まれる。
+  ;; `after-init-hook' に足すと、読み込み直後に再実行される時点で `orgx-agenda-build'
+  ;; がまだ無く、フォールバックのままになる。読み込みを待って呼ぶ。
+  (with-eval-after-load 'orgx-agenda
+    (orgx-core--rebuild-agenda-files))
 
   ;; org-persist-load-all は org（正確には org-persist.el）が自身のトップレベルで
   ;; (add-hook 'after-init-hook #'org-persist-load-all) しており、このリポジトリの
@@ -513,7 +518,7 @@ org-ql を入れています。「今週締切の =WAITING= 」のような条�
   ;;
   ;;; Commentary:
   ;; `my:d:org' 配下を走査し、その結果を TTL 付きでキャッシュする `orgx-agenda-build'
-  ;; を提供する。ロード時に走査しないよう、`orgx-core' から after-init-hook 経由で
+  ;; を提供する。ロード時に走査しないよう、`orgx-core' から、このモジュールのロード直後に
   ;; 呼び出される。
   ;;
   ;; iCloud Drive が退避した（dataless の）ファイルは、読もうとするとダウンロードを待って

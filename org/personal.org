@@ -1559,7 +1559,8 @@ Emacs 31 の =user-lisp= に置いてあり、 =personal/user.el= が、Org の�
 
 *動作*
 
-=personal-messages-archive= が、前回のあとに来たメッセージを、 =sqlite3 -readonly= で読み、相手とその日ごとに、1 つの Org ファイルに追記します。
+=personal-messages-archive= が、前回のあとに来たメッセージを、 =sqlite3 -readonly -json= で読み、相手とその日ごとに、1 つの Org ファイルに追記します。
+前回があるときは、そのあとのメッセージを古い順にすべて読みます。初回は、新しい 50 件だけを読みます。
 ファイル名は =<日付>-messages-<相手のスラッグ>.org= で、見出しは =* [日時] 相手= です。
 
 | 変数 | 既定 | 意味 |
@@ -1570,7 +1571,9 @@ Emacs 31 の =user-lisp= に置いてあり、 =personal/user.el= が、Org の�
 
 *注意*
 
-- macOS で、DB を読めて、 =sqlite3= がある場合にだけ動きます。そうでなければ、何もしません。
+- macOS で、DB を読めて、 =sqlite3= （ =-json= を使うので 3.33 以降）がある場合にだけ動きます。DB か =sqlite3= が無ければ、何もしません。
+- 出力は JSON で受け取ります。本文の改行や =|= で、行や列が崩れないようにするためです。
+- 時刻は小数（ float ）で保存するので、換算に 1 マイクロ秒未満の誤差が出ます。同じメッセージを二重に保存しないよう、問い合わせの下限に 1 マイクロ秒を足します。
 - =chat.db= の =message.date= は、2001-01-01 を起点にしたナノ秒です。978307200（2001-01-01 の Unix 時刻）を足し引きして、換算します。
 - =personal-messages-last-archived= は、セッションをまたいで保つ必要があるので、 =customize-save-variable= で =custom-file= に書き出します。
 - エラーになっても、Emacs は止めません。メッセージを出すだけです。
@@ -1632,17 +1635,33 @@ Emacs 31 の =user-lisp= に置いてあり、 =personal/user.el= が、Org の�
          (executable-find "sqlite3")))
 
   (defun personal-messages--query ()
+    "Return new incoming messages, oldest first, as a list of alists.
+  Each alist has the keys `contact', `text' and `date' (chat.db nanoseconds).
+  Without a previous run only the newest 50 messages are returned."
     (when (personal-messages--db-available-p)
       (let* (;; last-archived は Unix 秒。chat.db の message.date は 2001-01-01 起点の
              ;; ナノ秒なので、978307200（2001-01-01 の Unix 時刻）を引いてから換算する。
-             (since (or personal-messages-last-archived 0))
-             (cmd (format
-                   "sqlite3 -readonly %s \"SELECT handle.id, message.text, message.date FROM message JOIN handle ON message.handle_id = handle.rowid WHERE message.date > %d AND message.is_from_me = 0 ORDER BY message.date DESC LIMIT 50;\""
-                   (shell-quote-argument personal-messages-db-path)
-                   (round (* (max 0 (- since 978307200)) 1e9)))))
-        (let ((output (shell-command-to-string cmd)))
-          (when (and output (not (string-empty-p (string-trim output))))
-            (split-string output "\n" t))))))
+             ;; float の換算誤差で最後の 1 件を再取得しないよう、1000ns（1µs）を足す。
+             (since (and personal-messages-last-archived
+                         (+ (round (* (max 0 (- personal-messages-last-archived 978307200))
+                                      1e9))
+                            1000)))
+             (sql (concat
+                   "SELECT handle.id AS contact, message.text AS text, message.date AS date"
+                   " FROM message JOIN handle ON message.handle_id = handle.rowid"
+                   " WHERE message.is_from_me = 0"
+                   ;; 前回があれば、件数を絞らない。絞ると、古い未保存分が二度と保存されない。
+                   (if since
+                       (format " AND message.date > %d ORDER BY message.date ASC" since)
+                     " ORDER BY message.date DESC LIMIT 50")))
+             (output (shell-command-to-string
+                      (format "sqlite3 -readonly -json %s %s"
+                              (shell-quote-argument personal-messages-db-path)
+                              (shell-quote-argument sql)))))
+        (unless (string-empty-p (string-trim output))
+          (let ((rows (json-parse-string output :object-type 'alist :array-type 'list
+                                         :null-object nil)))
+            (if since rows (nreverse rows)))))))
 
   (defun personal-messages--archive-message (contact text timestamp)
     (let* ((date-str (format-time-string "%Y-%m-%d" (seconds-to-time timestamp)))
@@ -1669,27 +1688,21 @@ Emacs 31 の =user-lisp= に置いてあり、 =personal/user.el= が、Org の�
     "Archive new messages from Messages.app into org-roam."
     (when (personal-messages--db-available-p)
       (condition-case err
-          (let ((rows (personal-messages--query))
-                (count 0))
-            (dolist (row rows)
-              (let* ((parts (split-string row "|"))
-  		   (contact (nth 0 parts))
-  		   (text    (nth 1 parts))
-  		   (ts-ns   (string-to-number (or (nth 2 parts) "0")))
-  		   (ts-mac  (/ ts-ns 1e9))
-  		   (ts      (+ ts-mac 978307200)))
-                (when (> ts 0)
-                  (personal-messages--archive-message contact text ts)
-                  (cl-incf count)
-                  (when (> ts (or personal-messages-last-archived 0))
-                    ;; personal-messages-last-archived はセッションをまたいで
-                    ;; 永続化する必要がある defcustom である。setopt は値を設定するだけだが、
-                    ;; customize-save-variable は設定と同時に custom-file へ書き出すため、
-                    ;; Emacs を再起動しても値が保たれる。
-                    (customize-save-variable
-                     'personal-messages-last-archived ts)))))
-            (when (> count 0)
-              (message "[personal-messages] archived %d message(s)" count)))
+          (let ((count 0)
+                (newest (or personal-messages-last-archived 0)))
+            (unwind-protect
+                (dolist (row (personal-messages--query))
+                  (let ((ts (+ (/ (alist-get 'date row) 1e9) 978307200)))
+                    (personal-messages--archive-message
+                     (alist-get 'contact row) (alist-get 'text row) ts)
+                    (cl-incf count)
+                    (setq newest (max newest ts))))
+              ;; personal-messages-last-archived はセッションをまたいで永続化する
+              ;; defcustom なので、customize-save-variable で custom-file へ書き出す。
+              ;; 途中で失敗しても、書けた分までは記録する（古い順に処理するため）。
+              (when (> count 0)
+                (customize-save-variable 'personal-messages-last-archived newest)
+                (message "[personal-messages] archived %d message(s)" count))))
         (error
          (message "[personal-messages] archive failed: %s"
                   (error-message-string err))))))
