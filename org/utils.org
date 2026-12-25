@@ -901,7 +901,7 @@ ASCII のソース ID は =utils-ime-ascii-source= で変えられます。既�
 *flymake*
 
 - *有効にする場面* — ファイルを開いている =prog-mode= のバッファで有効にします。ただし、Org から tangle で生成されるファイル
-  （ =early-init.el= 、 =init.el= 、 =lisp/= 、 =personal/= 、 =scripts/= の =.el= ）では、有効にしません
+  （ =early-init.el= 、 =init.el= 、 =lisp/= 、 =personal/= 、 =user-lisp/= 、 =scripts/= の =.el= ）では、有効にしません
   （ =utils-lint-generated-file-p= ）。手で編集しないファイルで、編集のたびにバイトコンパイルが走ると、古くなった検査を捨てる
   「byte-compile process ... obsolete」の記録が出続けるからです。コンパイルの警告は、 =make check-bytecomp= で見ます。
 - *scratch では有効にしない* — ファイルを開いていないバッファは、 =trusted-content-p= を満たせません。
@@ -945,7 +945,7 @@ ASCII のソース ID は =utils-ime-ascii-source= で変えられます。既�
   ;; - flycheck を導入する（グローバルには有効にしない。lsp-mode バックエンドの選択時に、lsp-mode が期待する診断バックエンドとして残す）
   ;; - ファイルを訪問している `prog-mode' バッファで flymake を有効化する。ただし、
   ;;   org から tangle で生成されるファイル（early-init.el、init.el、lisp/、personal/、
-  ;;   scripts/ の .el）では有効にしない（`utils-lint-generated-file-p'）。手で編集しない
+  ;;   user-lisp/、scripts/ の .el）では有効にしない（`utils-lint-generated-file-p'）。手で編集しない
   ;;   ファイルであり、編集のたびにバイトコンパイルが走ると、古いチェックを捨てる
   ;;   「byte-compile process … obsolete」の記録が出続けるため。コンパイルの警告は
   ;;   `make check-bytecomp' で見る
@@ -994,14 +994,15 @@ ASCII のソース ID は =utils-ime-ascii-source= で変えられます。既�
   (defun utils-lint-generated-file-p (&optional file)
     "Return non-nil when FILE is generated from an Org source of this repository.
   FILE defaults to the current buffer's file.  The generated files are
-  early-init.el, init.el, and the .el files under lisp/, personal/ and
-  scripts/ of `user-emacs-directory'; they are rewritten by `make tangle'."
+  early-init.el, init.el, and the .el files under lisp/, personal/,
+  user-lisp/ and scripts/ of `user-emacs-directory'.
+  `make tangle' rewrites them."
     (let ((file (or file buffer-file-name)))
       (when (and file (string-suffix-p ".el" file))
         (let ((rel (file-relative-name (file-truename file)
                                        (file-truename user-emacs-directory))))
           (and (or (member rel '("early-init.el" "init.el"))
-                   (string-match-p "\\`\\(?:lisp\\|personal\\|scripts\\)/" rel))
+                   (string-match-p "\\`\\(?:lisp\\|personal\\|user-lisp\\|scripts\\)/" rel))
                t)))))
 
   (defun utils-lint--enable-flymake-maybe ()
@@ -1081,7 +1082,7 @@ ASCII のソース ID は =utils-ime-ascii-source= で変えられます。既�
 | コマンド | 確認すること |
 |---+---|
 | =M-x my/smoketest-lsp= | 本物の言語サーバ（Python は =pyright-langserver= 、C は =clangd= 、Go は =gopls= ）に Eglot でつなぎ、サーバ自身の候補と、Eglot の候補への dabbrev の合流を確かめる |
-| =M-x my/smoketest-terminal= | 子プロセスの =emacs -nw= を疑似端末で動かし、corfu-terminal が候補を文字で描くかを確かめる |
+| =M-x my/smoketest-terminal= | 子プロセスの =emacs -nw= を疑似端末で動かし、Corfu のポップアップが出るかを確かめる |
 | =M-x my/smoketest-gui= | posframe、Corfu、popupinfo の子フレームが、実際に見える状態になるかを確かめる |
 | =M-x my/smoketest= | 上の 3 つをまとめて実行する |
 | =M-x my/report-issue= （ =M-SPC h r= ） | 不具合の調査に要る情報を集める（下の「不具合の報告」を見てください） |
@@ -1141,8 +1142,9 @@ launchd のデーモンは、 =kill-emacs= で正常に終了（exit 0）する�
 
 *安全のための作り*
 
-- 端末の確認では、子プロセスの Emacs に *キー入力を送りません* 。子プロセスは、 =--eval= で自分専用のバッファを開き、
-  そこで補完を呼びます。以前の実装は、起動したあとに文字を打ち込んでいたので、子プロセスが復元したファイル
+- 端末の確認では、外から子プロセスの Emacs に *文字を打ち込みません* 。子プロセスは、 =--eval= で自分専用のバッファを開き、
+  そのバッファに向けて =C-M-i= を =unread-command-events= に積んで、補完を呼びます（Corfu のポップアップは、
+  コマンドとして呼ばないと描かれないためです）。以前の実装は、起動したあとに文字を打ち込んでいたので、子プロセスが復元したファイル
   （ =init.el= ）に、文字が入り込んでしまいました。復元されるファイルに打ち込む作りは、二度と使わないでください。
 - LSP の確認は、一時ファイルを作り、終わるときにサーバを止めて消します。
 - 確認できるのは、必要なフレームが作られて、見える状態になったかどうかまでです。色や配置のような
@@ -1421,9 +1423,20 @@ nothing can be typed into a file the child happens to restore."
     (let* ((exe (expand-file-name invocation-name invocation-directory))
            (out (generate-new-buffer " *smoketest-tty*"))
            (process-environment (append '("TERM=xterm-256color") process-environment))
+           ;; Corfu の初期化は `window-setup-hook' で、--eval はその前に走るので、
+           ;; 補完はアイドルになってから呼ぶ。*Completions* にも候補は出るので、
+           ;; Corfu の子フレームが見えたときに出す目印で判定する。
+           ;; ポップアップはコマンドのあとに描かれるので、子プロセスの中で、
+           ;; 自分で開いたバッファに向けて C-M-i を `unread-command-events' に積む。
            (form (concat "(progn (setq make-backup-files nil auto-save-default nil)"
+                         " (run-with-idle-timer 3 nil (lambda ()"
                          " (switch-to-buffer (get-buffer-create \"*smoketest-tty*\"))"
-                         " (emacs-lisp-mode) (insert \"(defu\") (completion-at-point))"))
+                         " (emacs-lisp-mode) (insert \"(defu\")"
+                         " (setq unread-command-events (listify-key-sequence (kbd \"C-M-i\")))"
+                         " (run-with-timer 2 nil (lambda ()"
+                         " (when (and (bound-and-true-p corfu--frame)"
+                         " (frame-visible-p corfu--frame))"
+                         " (message (concat \"corfu-popup\" \"-shown\"))))))))"))
            (proc (make-process :name "smoketest-tty" :buffer out
                                :connection-type 'pty :noquery t
                                :command (list exe "-nw" "--init-directory"
@@ -1433,11 +1446,11 @@ nothing can be typed into a file the child happens to restore."
           (progn
             (set-process-window-size proc 40 120)
             (utils-diagnostics--smoketest-record
-             "端末: corfu-terminal が候補（defun）を描く"
+             "端末: Corfu のポップアップが出る"
              (lambda () (utils-diagnostics--smoketest-wait
                          (lambda () (with-current-buffer out
                                       (save-excursion (goto-char (point-min))
-                                                      (search-forward "defun" nil t))))
+                                                      (search-forward "corfu-popup-shown" nil t))))
                          60))))
         (when (process-live-p proc)
           (process-send-string proc "\C-g\C-x\C-c")

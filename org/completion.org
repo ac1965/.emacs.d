@@ -38,7 +38,7 @@ orgx より後ろには頼れません。
 | =completion-vertico= | Vertico、Marginalia、vertico-posframe、ファイル名補完の操作、入力のやり直しと一時中断（vertico-repeat / vertico-suspend） |
 | =completion-consult= | Consult と consult-dir。xref の候補表示 |
 | =completion-embark= | Embark と wgrep。候補に合わせた操作 |
-| =completion-corfu= | Corfu、Cape、kind-icon、corfu-terminal、Emacs 31 の completion-preview |
+| =completion-corfu= | Corfu、Cape、kind-icon、Emacs 31 の completion-preview |
 | =completion-icons= | ibuffer と補完の注釈に nerd-icons のアイコンをつなぐ |
 | =completion-capf= | モードごとの CAPF の並びと、補完のカテゴリごとのスタイル |
 | =completion-org-src= | Org のソースブロックの編集バッファ向けの補完設定 |
@@ -479,7 +479,7 @@ Consult と組み合わせて、検索結果をまとめて直すところまで
 
 =window-setup-hook= で 1 回だけ、Corfu、popupinfo、history、kind-icon、Cape を有効にします
 （ =completion-corfu--init= ）。このとき、 =completion-at-point-functions= の先頭に =cape-elisp-symbol= 、
-=cape-file= 、 =cape-dabbrev= をこの順で足します。足し方は 1 回の =setq= と =append= で、優先順位（ elisp のシンボル、
+=cape-file= 、 =cape-dabbrev= をこの順で足します。足し方は 1 回の =setq-default= と =append= で、全体の値を書き換えます。優先順位（ elisp のシンボル、
 ファイル、 dabbrev 、もとからある並び）をはっきりさせます。
 
 *設定*
@@ -500,9 +500,8 @@ Consult と組み合わせて、検索結果をまとめて直すところまで
 
 *端末（ emacs -nw ）*
 
-Corfu のポップアップは子フレームなので、端末ではそのまま使えません。端末のフレームの初期化（ =tty-setup-hook= ）のときに、
-=corfu-terminal= で描きます。 =corfu-terminal-mode= は、フレームごとには切り替えられない全体のモードなので、
-デーモンでは有効にしません（グラフィカルなフレームのポップアップを壊さないためです）。
+Corfu のポップアップは子フレームです。Emacs 31 以降は端末でも子フレームを出せる（ =tty-child-frames= ）ので、
+追加のパッケージは使わず、端末でもグラフィカルなフレームと同じように表示します。
 
 *Emacs 31 のインライン表示（ completion-preview ）*
 
@@ -538,15 +537,12 @@ Corfu のポップアップは子フレームなので、端末ではそのま�
   ;;   ランキングを Corfu に合わせる（ターミナル系のバッファでは抑止する）
   ;; - `corfu-popupinfo-mode' で、選択中の候補のドキュメントを横に表示する
   ;; - `corfu-history-mode' で、選んだ候補を次回から上位に出す
-  ;; - 端末フレーム（emacs -nw）では corfu-terminal でポップアップを描く
+  ;; - 端末フレーム（emacs -nw）でも、Emacs 31 以降の子フレームでポップアップを出す
   ;;
   ;; 注意: corfu-history は履歴を `savehist-additional-variables' に載せない。
   ;; core-history.el が、Emacs 31 の savehist の履歴ファイルのマージ（複数の Emacs
   ;; が 1 つの履歴ファイルを共有するための機能）を生かすため、ユーザー変数を
   ;; 追加しない方針だからである。そのため候補の履歴はセッション内だけで効く。
-  ;;
-  ;; 注意: corfu-terminal-mode はフレームごとの切り替えができない大域モードなので、
-  ;; デーモンでは有効化しない（GUI フレームのポップアップを壊さないため）。
   ;;
   ;; 注意: `remove-hook' の対象は `window-setup-hook' であって、
   ;; `completion-at-point-functions' ではない。
@@ -564,7 +560,6 @@ Corfu のポップアップは子フレームなので、端末ではそのま�
   (declare-function global-corfu-mode "corfu")
   (declare-function corfu-popupinfo-mode "corfu-popupinfo")
   (declare-function corfu-history-mode "corfu-history")
-  (declare-function corfu-terminal-mode "corfu-terminal")
   (declare-function kind-icon-margin-formatter "kind-icon")
 
   (defun completion-corfu--init ()
@@ -588,9 +583,11 @@ Corfu のポップアップは子フレームなので、端末ではそのま�
     ;; add-to-list は重複検出のたびにリストを走査する（O(n) × 3）。
     ;; setq + append なら目的のスタックを一手で構築でき、意図した優先順位
     ;; （elisp-symbol > file > dabbrev > 既存）も明示できる。
-    (setq completion-at-point-functions
-          (append '(cape-elisp-symbol cape-file cape-dabbrev)
-                  completion-at-point-functions)))
+    ;; 全体の値を書き換える。setq だと、初期化の時点のカレントバッファが
+    ;; バッファローカルな並びを持つ場合に、そのバッファにしか入らない。
+    (setq-default completion-at-point-functions
+                  (append '(cape-elisp-symbol cape-file cape-dabbrev)
+                          (default-value 'completion-at-point-functions))))
 
   ;; 以降のフレーム生成で初期化が繰り返されないよう、初回実行で自身を
   ;; window-setup-hook から外す（completion-at-point-functions からではない）。
@@ -642,18 +639,6 @@ Corfu のポップアップは子フレームなので、端末ではそのま�
   (leaf kind-icon :straight t :after corfu :require t
     :custom ((kind-icon-default-face . 'corfu-default)))
   (leaf cape :straight t :after corfu)
-
-  ;; 端末（emacs -nw）では Corfu の子フレームが使えないため、corfu-terminal で描く。
-  ;; `tty-setup-hook' は端末フレームの初期化時にだけ走るので、ロード時に
-  ;; (display-graphic-p) で分岐せずに済む。デーモンでは有効化しない（Commentary 参照）。
-  (defun completion-corfu--enable-terminal ()
-    "Enable `corfu-terminal-mode' on a TTY frame, except under a daemon."
-    (unless (daemonp)
-      (require 'corfu-terminal)
-      (corfu-terminal-mode 1)))
-
-  (leaf corfu-terminal :straight t :after corfu :require nil)
-  (add-hook 'tty-setup-hook #'completion-corfu--enable-terminal)
 
   ;; ---------------------------------------------------------------------------
   ;; Emacs 31: Completion Preview（組み込みのインライン「ゴーストテキスト」）

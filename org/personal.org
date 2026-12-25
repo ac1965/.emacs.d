@@ -66,10 +66,10 @@ tangle 先は =README.org= と同じ =.emacs.d/= からの相対パス（ =../= 
 - *WSL の判定* — =my:wsl-p= は、Linux で =WSL_DISTRO_NAME= が設定されているときに、真になります。
 - *デバイスのファイル* — WSL なら =device-wsl.el= 、それ以外なら =device-<system-type>.el= （macOS は =device-darwin.el= ）を、
   あれば読み込みます。
-- *Messages のアーカイブ* — =personal-messages= を、Org が読み込まれたあとに、あれば読み込み、アイドルタイマーで実行します。
-  最初はアイドルになってから 120 秒後、以降は 600 秒（10 分）ごとです。タイマーの繰り返しの引数は、 =t= ではなく、数値でなければなりません
-  （ =t= は「アイドルになるたび」の意味で、意図よりずっと頻繁に走ってしまいます）。ロードのときに =run-with-timer= を無条件に発火させると、
-  Org の初期化とぶつかるので、 =with-eval-after-load= と、アイドルタイマーを使います。
+- *Messages のアーカイブ* — =personal-messages= を、Org が読み込まれたあとに、あれば読み込み、定期的に実行します。
+  最初は 120 秒後、以降は 600 秒（10 分）ごとです。ふつうのタイマーで間隔を数え、実行は、手が 5 秒止まるまで待ちます。
+  =run-with-idle-timer= の繰り返しの引数は、数値を渡しても間隔にはならない（アイドルになるたびに 1 回動く）ので、
+  間隔を決める用途には使いません。
 - *資格情報* — =personal-credentials= を、あれば読み込みます。
 - *自動保存の除外* — 認証のファイル（ =.authinfo= 、 =.netrc= ）、 =/tmp/= 、バックアップ、コミットのメッセージ、ログのファイルは保存しません。
   端末やチャットなどのモード（ erc、 circe、 term、 vterm、 eshell、 sql-interactive ）も除きます。
@@ -87,13 +87,9 @@ tangle 先は =README.org= と同じ =.emacs.d/= からの相対パス（ =../= 
   ;;; Commentary:
   ;; 本設定を使うすべてのマシンで読み込まれる、共有の個人設定。
   ;;
-  ;; personal-messages は `with-eval-after-load 'org' + `locate-library' のガード +
-  ;; `run-with-idle-timer' により安全にロードする。`run-with-timer' をロード時（t=0）に
-  ;; 無条件で発火させると、org の初期化との競合状態を生むためである。
-  ;;
-  ;; `run-with-idle-timer' の REPEAT 引数は `t' ではなく数値（秒）でなければならない。
-  ;; `t' は「Emacs がアイドルになるたびに実行」を意味し、意図よりはるかに高頻度で
-  ;; 発火する。文書化された意図に合わせ 600（10 分）にしている。
+  ;; personal-messages は `locate-library' のガードと `with-eval-after-load 'org' で
+  ;; ロードする。10 分の間隔は `run-with-timer' で数え、実行はアイドルになるまで待つ。
+  ;; `run-with-idle-timer' の REPEAT は、数値を渡しても間隔にならない。
   ;;
   ;; ui-visual-aids、orgx-typography、orgx-brain、orgx-citar、ui-macos を
   ;; `my:modules-extra' に追加する処理は、
@@ -191,17 +187,20 @@ tangle 先は =README.org= と同じ =.emacs.d/= からの相対パス（ =../= 
   ;; ロード戦略:
   ;;   1. `locate-library' でガードする — ファイルが無ければ静かにスキップ。
   ;;   2. `with-eval-after-load 'org' により、Org の準備完了までロードを遅延する。
-  ;;   3. `run-with-idle-timer' の REPEAT には数値（600 秒 = 10 分）を渡し、
-  ;;      アーカイブが 10 分のアイドル期間につき最大 1 回になるようにする。
-  ;;      注意: REPEAT に `t' を渡すと「Emacs がアイドルになるたびに発火」となり、
-  ;;      頻度が高すぎる。間隔には必ず正の数値を使うこと。
+  ;;   3. `run-with-timer' で 10 分ごとに、手が 5 秒止まったら実行する。
   ;;
+  (declare-function personal-messages-archive "personal-messages")
+
+  (defun personal--messages-archive-when-idle ()
+    "Run `personal-messages-archive' once Emacs has been idle for 5 seconds."
+    (run-with-idle-timer 5 nil #'personal-messages-archive))
+
   (when (locate-library "personal-messages")
     (with-eval-after-load 'org
       (when (require 'personal-messages nil t)
         (when (fboundp 'personal-messages-archive)
-          ;; 初回はアイドル 120 秒後。以降は 600 秒（10 分）ごとに繰り返す。
-          (run-with-idle-timer 120 600 #'personal-messages-archive)))))
+          ;; 初回は 120 秒後。以降は 600 秒（10 分）ごとに繰り返す。
+          (run-with-timer 120 600 #'personal--messages-archive-when-idle)))))
 
   ;; personal-credentials: LLM の API キーの取得（dev-ai へ関数として渡す）
   ;;
@@ -1281,7 +1280,7 @@ macOS の判定と対になります）。このファイルの中では、あ�
 | =C-M-<up>= / =C-M-<down>= | バッファの先頭 / 末尾 |
 | =C-M-<wheel-up>= / =C-M-<wheel-down>= | 別のウィンドウを、上 / 下にスクロール |
 | =C-c <up>= / =C-c <down>= | 同じウィンドウを、上 / 下にスクロール |
-| =<leader> w f= / =j= / =n= / =k= / =t= | フレームで開く / 別のウィンドウで開く / 新しいフレーム / フレームを閉じる / 分割の向きを切り替える |
+| =<leader> w f= / =j= / =N= / =k= / =S= | フレームで開く / 別のウィンドウで開く / 新しいフレーム / フレームを閉じる / 分割の向きを切り替える |
 
 *Emacs の外で用意するもの*
 
@@ -1494,7 +1493,7 @@ macOS の判定と対になります）。このファイルの中では、あ�
   ;; フレーム／ウィンドウ管理 — ui-leader-w-map への統合
   ;; ---------------------------------------------------------------------------
   ;; 元 s-o/s-m/s-w/s-./s-j。既存の ui-leader-w-map（既存の割り当て:
-  ;; s/v/d/o/=/w/r/R/m/M）とは文字が重複しない。`ui-leader--define-maps' が
+  ;; s/v/d/o/=/w/W/D/r/R/m/M、popper の p/n/P、タブの ./t/x/[/]/T/l）とは文字が重複しない。`ui-leader--define-maps' が
   ;; 済んでいる必要があるため、`device-wsl--hydra-init' と同じ理由で
   ;; after-init-hook depth 10 で実行する。
 
@@ -1504,11 +1503,11 @@ macOS の判定と対になります）。このファイルの中では、あ�
   (depth 0) has called `ui-leader--define-maps'."
     (ui-keymap-bind 'ui-leader-w-map "f" #'find-file-other-frame)  ; f = frame
     (ui-keymap-bind 'ui-leader-w-map "j" #'find-file-other-window) ; 元 s-j を継承
-    (ui-keymap-bind 'ui-leader-w-map "n" #'make-frame-command)     ; n = new
+    (ui-keymap-bind 'ui-leader-w-map "N" #'make-frame-command)     ; N = new
     (ui-keymap-bind 'ui-leader-w-map "k" #'delete-frame)           ; k = kill
     ;; window-toggle-split-direction は Emacs 27 以降の同梱コマンド。
     (when (fboundp 'window-toggle-split-direction)
-      (ui-keymap-bind 'ui-leader-w-map "t" #'window-toggle-split-direction))) ; t = toggle
+      (ui-keymap-bind 'ui-leader-w-map "S" #'window-toggle-split-direction))) ; S = split
 
   (add-hook 'after-init-hook #'device-wsl--leader-window-keys-init 10)
 
@@ -1800,7 +1799,8 @@ LLM の API キー（Anthropic）を取り出す、ただ 1 つの場所です�
       (personal-credentials--ensure-authinfo)
       (setq personal-credentials--entries
             (auth-source-search :host personal-credentials--hosts
-                                :max (length personal-credentials--hosts)
+                                ;; ログイン名で絞るのは後なので、件数は多めに取る。
+                                :max 100
                                 :require '(:secret))))
     personal-credentials--entries)
 

@@ -1202,6 +1202,11 @@ personal がすでに追記した値を上書きすることはないので、�
 モジュールの読み込みの直後に、足された関数を自分で呼びます（フックの順番は変えません）。
 ただし、呼ぶのは、そのモジュールが足した関数だけです。
 
+遅延ロードが終わる前に開いたファイル（コマンドラインで指定したファイルや、復元されたバッファ）は、
+あとから読み込んだモジュールのモードの remap やフックが当たっていません。そこで、すべて読み込んだあとに
+=modules--refresh-file-buffers= が、ファイルのバッファで =normal-mode= をやり直し、遅れて足された
+=find-file-hook= の関数を呼びます。変更中のバッファと、間接バッファは、そのままにします。
+
 =my:modules-startup= は =my:modules= の部分集合で、並びも同じにします。すぐに目に見える設定
 （フォント、テーマ）を後回しにすると、画面がちらつくので、そのようなモジュールは、ここに足します。
 
@@ -1576,8 +1581,32 @@ personal がすでに追記した値を上書きすることはないので、�
                  (length modules--failed)
                  (mapconcat #'symbol-name (reverse modules--failed) " ")))))
 
+  (defvar modules--find-file-hook-before nil
+    "Value of `find-file-hook' when idle-time loading was scheduled.")
+
+  (defun modules--refresh-file-buffers ()
+    "Set up again the file buffers opened before every module was loaded.
+  Run `normal-mode' so that mode remapping and mode hooks added by late
+  modules apply, then call the `find-file-hook' functions they added.
+  Modified and indirect buffers are left alone."
+    (let ((late (seq-remove
+                 (lambda (f) (or (eq f t) (member f modules--find-file-hook-before)))
+                 (default-value 'find-file-hook))))
+      (dolist (buffer (buffer-list))
+        (with-current-buffer buffer
+          (when (and buffer-file-name
+                     (not (buffer-base-buffer))
+                     (not (buffer-modified-p)))
+            (condition-case err
+                (progn
+                  (normal-mode t)
+                  (mapc #'funcall late))
+              (error (message "[modules] %s: refresh failed: %s"
+                              (buffer-name) (error-message-string err)))))))))
+
   (defun modules--finish-deferred ()
     "Record that idle-time loading is complete and report it."
+    (modules--refresh-file-buffers)
     (modules--record-phase "遅延ロード完了")
     (modules--summary))
 
@@ -1600,6 +1629,7 @@ personal がすでに追記した値を上書きすることはないので、�
   (defun modules--schedule-deferred ()
     "Start idle-time loading of the queued modules."
     (when modules--queue
+      (setq modules--find-file-hook-before (default-value 'find-file-hook))
       (run-with-idle-timer my:modules-defer-delay nil #'modules--run-slice)))
 
   (defun my/modules-load-deferred-now ()
