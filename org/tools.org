@@ -813,6 +813,8 @@ Claude.ai のデータエクスポート（ =conversations.json= ）を、org-ro
 
 会話の =uuid= をそのまま org-roam の =:ID:= に使い回すので、もう一度エクスポートしても
 同じノードが更新され、重複しません。
+会話の名前が変わっても、同じ =:ID:= を持つファイルを探して上書きします（ファイル名は変わりません）。そのため、
+ノードに手で書き足した内容は、もう一度エクスポートすると消えます。
 
 ** データエクスポートの手順
 
@@ -832,6 +834,8 @@ Claude.ai のデータエクスポート（ =conversations.json= ）を、org-ro
 
 スラッグを作るときは、ASCII に加えて、ひらがな・カタカナ・CJK 統合漢字を残すので、
 日本語のタイトルでも、読めるファイル名になります。
+ファイル名が長くなりすぎないよう、スラッグは 180 バイトで切ります。本文で行頭が =*= と空白の行（Markdown の箇条書き）は、
+Org の見出しにならないよう、先頭に空白を 1 つ足します。
 
 ** 使い方
 
@@ -900,6 +904,12 @@ python3 scripts/claude_org_roam_export.py conversations.json ~/org/roam/claude \
   from pathlib import Path
 
   SENDER_NAMES = {"human": "User", "assistant": "Claude"}
+  MAX_SLUG_BYTES = 180
+
+
+  def escape_headings(body: str) -> str:
+      """Indent lines that Org would read as headings (Markdown `* item')."""
+      return re.sub(r"^(\*+)(?=[ \t]|$)", r" \1", body, flags=re.M)
 
 
   def parse_time(value: str | None) -> datetime | None:
@@ -964,10 +974,27 @@ python3 scripts/claude_org_roam_export.py conversations.json ~/org/roam/claude \
 
 
   def output_filename(conversation: dict, title: str, directory: Path) -> Path:
-      """Return an absolute output path following YYYYMMDDHHMMSS-slug.org."""
+      """Return an absolute output path following YYYYMMDDHHMMSS-slug.org.
+
+      The slug is cut so that the file name stays within the 255-byte limit.
+      """
       created = parse_time(conversation.get("created_at")) or datetime.now()
       stamp = created.strftime("%Y%m%d%H%M%S")
-      return directory / f"{stamp}-{slugify(title)}.org"
+      slug = slugify(title).encode("utf-8")[:MAX_SLUG_BYTES]
+      slug_text = slug.decode("utf-8", errors="ignore").rstrip("-")
+      return directory / f"{stamp}-{slug_text}.org"
+
+
+  def existing_nodes(directory: Path) -> dict[str, Path]:
+      """Map the :ID: of every node file already in DIRECTORY to its path."""
+      nodes: dict[str, Path] = {}
+      for path in sorted(directory.glob("*.org")):
+          with path.open(encoding="utf-8", errors="replace") as handle:
+              head = handle.read(512)
+          match = re.match(r":PROPERTIES:\n:ID:[ \t]+(\S+)", head)
+          if match:
+              nodes.setdefault(match.group(1), path)
+      return nodes
 
 
   def render_message(message: dict, heading_per_message: bool) -> str:
@@ -976,7 +1003,7 @@ python3 scripts/claude_org_roam_export.py conversations.json ~/org/roam/claude \
           message.get("sender"),
           (message.get("sender") or "unknown").capitalize())
       stamp = org_timestamp(message.get("created_at"))
-      body = message_text(message).strip()
+      body = escape_headings(message_text(message).strip())
       if heading_per_message:
           parts = [f"** {label}"]
           if stamp:
@@ -1023,10 +1050,19 @@ python3 scripts/claude_org_roam_export.py conversations.json ~/org/roam/claude \
       with json_file.open(encoding="utf-8") as handle:
           conversations = json.load(handle)
       directory.mkdir(parents=True, exist_ok=True)
+      nodes = existing_nodes(directory) if reuse_uuid else {}
+      written: set[Path] = set()
       count = 0
       for conversation in conversations:
           title = conversation_title(conversation)
-          path = output_filename(conversation, title, directory)
+          conv_uuid = conversation.get("uuid")
+          # A renamed conversation keeps its file, so the :ID: stays unique.
+          path = nodes.get(conv_uuid) if conv_uuid else None
+          if path is None:
+              path = output_filename(conversation, title, directory)
+              if path in written or (reuse_uuid and path.exists()):
+                  path = path.with_name(f"{path.stem}-{(conv_uuid or str(count))[:8]}.org")
+          written.add(path)
           content = render_conversation(conversation, tags, reuse_uuid,
                                         heading_per_message)
           path.write_text(content, encoding="utf-8")
@@ -3496,6 +3532,10 @@ make check-cheatsheet    # 書き出さずに、コミット済みの SVG が今
       dev-apple-music--init             ; depth 10: M-SPC a a（hydra）
       dev-lsp-bridge--bind-keys         ; depth 90: M-SPC c a / r / f
       utils-buffers--bind-keys          ; depth 90: M-SPC k
+      orgx-extensions--bind-roam-keys   ; depth 90: M-SPC o r / i / b / n
+      dev-term--bind-keys               ; depth 90: M-SPC a v
+      dev-docker--bind-keys             ; depth 90: M-SPC a d
+      dev-music--bind-keys              ; depth 90: M-SPC a m
       ui-window--bind-tab-keys)         ; depth 90: M-SPC w t / x / [ / ] / T / .（と s-[ / s-]）
     "リーダーのキーを `after-init-hook' で入れる関数を、実行順（depth の小さい順）に並べたもの。
 バッチ実行では、init.el を `-l' で読み込むときには `after-init-hook' が既に終わっているため、
@@ -4796,9 +4836,12 @@ tangle 先を 20 件より少なくしか取れなかった場合（Org 文書�
 |---+---|
 | 1 | コミット済みの状態を一時ディレクトリへ clone する。作業ツリーには触れない |
 | 2 | ブートストラップと =make reload= のあと、警告を集める。 *無ければ、Claude を呼ばずに終わる* |
-| 3 | clone の中で =claude -p= を実行する。編集してよいのは =org/*.org= だけ。予算の上限は =--max-budget-usd= |
-| 4 | 検収: 変更が =org/*.org= と =README.org= だけ、差分が =--max-lines= 以下、 =make reload= と =make lint= が通る、警告が減る、 =smoketest.el= が FAIL=0 |
+| 3 | clone の中で =claude -p= を実行する。渡すツールは読み取りと編集だけで、コマンドは実行させない。予算の上限は =--max-budget-usd= |
+| 4 | 検収: 変更が =org/*.org= （検査スクリプトの =org/tools.org= を除く）と =README.org= の Changelog だけ、tangle 先を変えていない、差分が =--max-lines= 以下。そのあと生成物を作り直し、 =make reload= と =make lint= が通る、警告が減る、 =smoketest.el= が FAIL=0 |
 | 5 | clone でコミットし、リポジトリへローカルブランチ =auto/refactor-YYYYMMDD-HHMM= として取り込む。 *マージも push もしない* |
+
+この囲いは、検査を緩めて通ることを防ぐためのものです。直した Emacs Lisp は、検収の中で実行されます。
+悪意のあるコードを防ぐものではないので、できたブランチは、差分を読んでからマージします。
 
 検収のどれかが落ちたら、何も取り込まずに終わります。 =--dry-run= は、警告の一覧だけを出します。
 
@@ -4849,9 +4892,10 @@ launchctl unload ~/Library/LaunchAgents/net.ty07.emacs-auto-refactor.plist   # �
 
     1. clone the committed state into a temporary directory (the working tree is never touched)
     2. bootstrap, make reload, and collect the byte-compile and checkdoc warnings; none -> stop
-    3. run `claude -p' in the clone, told to edit org/*.org only
-    4. gates: only org/*.org and README.org changed, the diff is small, make reload and make lint
-       pass, the warnings went down, scripts/smoketest.el reports FAIL=0
+    3. run `claude -p' in the clone with read and edit tools only (no commands)
+    4. gates: only org/*.org (not org/tools.org) and the README.org changelog changed, no tangle
+       target changed, the diff is small, make reload and make lint pass, the warnings went down,
+       scripts/smoketest.el reports FAIL=0
     5. commit in the clone and fetch the commit into the repository as a local branch
        auto/refactor-YYYYMMDD-HHMM.  Nothing is merged or pushed.
 
@@ -4873,18 +4917,22 @@ launchctl unload ~/Library/LaunchAgents/net.ty07.emacs-auto-refactor.plist   # �
                "(dolist (f (append (list \"README.org\") (directory-files \"org\" t \"[.]org$\"))) "
                "(org-babel-tangle-file f))"]
   ALLOWED = ("org/*.org", "README.org")
-  TOOLS = ("Read,Edit,Grep,Glob,Bash(make reload),Bash(make lint),Bash(make checkdoc),"
-           "Bash(git diff:*),Bash(git status:*)")
+  # org/tools.org holds the check scripts, README.org the Makefile: editing them could weaken the gates.
+  FORBIDDEN = ("org/tools.org",)
+  CHANGELOG_RE = re.compile(r"(#\+NAME: changelog\n#\+begin_src[^\n]*\n).*?(\n#\+end_src)", re.S)
+  # No Bash: `make' runs whatever the edited sources tangle into the Makefile.
+  TOOLS = "Read,Edit,Grep,Glob"
   PROMPT = """AGENTS.md を最初に読み、その規則に従ってください。
   題材は、次の byte-compile と checkdoc の警告を解消することだけです。
 
   {warnings}
 
   規則:
-  - 編集してよいのは org/*.org の source block だけです。生成物（.el）は編集しません。
+  - 編集してよいのは org/*.org の source block だけです（org/tools.org を除く）。生成物は編集しません。
+  - README.org は、Changelog のブロック以外を変えません。
   - 公開コマンド、キーバインド、defcustom、tangle 先、noweb は変えません。
   - docstring の継続行は、そのブロックの共通の字下げの桁に置きます（桁 0 に置かない）。
-  - 編集したら make reload、make lint の順に実行し、通るまで直します。
+  - コマンドは実行できません。make reload と make lint は、このあとスクリプトが実行します。
   - コミットはしません。警告と関係ない変更はしません。直せない警告は、直さずに理由を報告してください。"""
 
 
@@ -4945,8 +4993,22 @@ launchctl unload ~/Library/LaunchAgents/net.ty07.emacs-auto-refactor.plist   # �
 
 
   def changed_files(clone: Path) -> list[str]:
-      out = run(["git", "status", "--porcelain", "--untracked-files=no"], clone).stdout
+      out = run(["git", "status", "--porcelain", "--no-renames", "--untracked-files=all"], clone).stdout
       return [l[3:].strip() for l in out.splitlines()]
+
+
+  def outside_changelog_changed(clone: Path) -> bool:
+      """Return True when README.org differs from HEAD outside the changelog block."""
+      old = run(["git", "show", "HEAD:README.org"], clone).stdout
+      new = (clone / "README.org").read_text(encoding="utf-8")
+      return CHANGELOG_RE.sub(r"\1\2", old, count=1) != CHANGELOG_RE.sub(r"\1\2", new, count=1)
+
+
+  def tangle_targets_changed(clone: Path) -> bool:
+      """Return True when a changed line of org/*.org mentions a tangle target."""
+      diff = run(["git", "diff", "-U0", "--", "org"], clone).stdout
+      return any(l[:1] in "+-" and not l.startswith(("+++", "---")) and ":tangle" in l
+                 for l in diff.splitlines())
 
 
   def main(argv: list[str]) -> int:
@@ -4991,6 +5053,7 @@ launchctl unload ~/Library/LaunchAgents/net.ty07.emacs-auto-refactor.plist   # �
               if args.dry_run:
                   return 0
 
+              baseline = set(changed_files(clone))
               ask = [args.claude, "-p", PROMPT.format(warnings="\n".join(before)),
                      "--permission-mode", "acceptEdits", "--allowedTools", TOOLS,
                      "--max-budget-usd", str(args.max_budget_usd)]
@@ -4999,16 +5062,24 @@ launchctl unload ~/Library/LaunchAgents/net.ty07.emacs-auto-refactor.plist   # �
               if r.returncode != 0:
                   return fail("claude")
 
-              files = changed_files(clone)
+              files = [f for f in changed_files(clone) if f not in baseline]
               if not files:
                   return fail("no change")
-              bad = [f for f in files if not any(fnmatch.fnmatch(f, p) for p in ALLOWED)]
+              bad = [f for f in files
+                     if f in FORBIDDEN or not any(fnmatch.fnmatch(f, p) for p in ALLOWED)]
               if bad:
                   return fail(f"not allowed to change: {bad}")
+              if "README.org" in files and outside_changelog_changed(clone):
+                  return fail("README.org changed outside the changelog")
+              if tangle_targets_changed(clone):
+                  return fail("a tangle target changed")
               stat = run(["git", "diff", "--shortstat"], clone).stdout
               size = sum(int(n) for n in re.findall(r"(\d+) (?:insertion|deletion)", stat))
               if size > args.max_lines:
                   return fail(f"diff too large: {size} lines")
+              # Regenerate the Makefile and scripts from the checked sources before running them.
+              if run([args.emacs, "-Q", "--batch", *BOOTSTRAP], clone, env).returncode != 0:
+                  return fail("bootstrap after edit")
               for target in ("reload", "lint"):
                   r = run(["make", target], clone, env)
                   if r.returncode != 0:
@@ -5025,7 +5096,7 @@ launchctl unload ~/Library/LaunchAgents/net.ty07.emacs-auto-refactor.plist   # �
               msg = (f"refactor(auto): byte-compile・checkdoc の警告を解消（{len(before)} → {len(after)}）\n\n"
                      f"自動実行（scripts/auto_refactor.py）。変更: {', '.join(files)}")
               run(["git", "add", "-A", "--", *files], clone)
-              c = run(["git", "-c", f"user.name={conf('user.name')}",
+              c = run(["git", "-c", "core.hooksPath=/dev/null", "-c", f"user.name={conf('user.name')}",
                        "-c", f"user.email={conf('user.email')}", "commit", "--quiet", "-m", msg],
                       clone, dict(env, SKIP_HOOKS="1"))
               if c.returncode != 0:

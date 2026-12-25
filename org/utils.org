@@ -88,10 +88,18 @@ leader のマップは、 =ui-keymap= の処理（ depth 0 ）で作られるの
     (interactive)
     (let ((buf (or (and buffer-or-name (get-buffer buffer-or-name)) (current-buffer))))
       (when (buffer-live-p buf)
-        (when (and (buffer-modified-p buf) (buffer-file-name buf))
-          (when (y-or-n-p (format "Save buffer %s? " (buffer-name buf)))
-            (with-current-buffer buf (save-buffer))))
-        (kill-buffer buf))))
+        (if (not (and (buffer-modified-p buf) (buffer-file-name buf)))
+            (kill-buffer buf)
+          (if (y-or-n-p (format "Save buffer %s? " (buffer-name buf)))
+              (progn (with-current-buffer buf (save-buffer))
+                     (kill-buffer buf))
+            ;; 変更ありのまま kill すると、`kill-buffer' がもう一度尋ねる。未変更の印を
+            ;; 付けてから kill する。kill が中止されたら、変更ありへ戻す。
+            (with-current-buffer buf (set-buffer-modified-p nil))
+            (unwind-protect
+                (kill-buffer buf)
+              (when (buffer-live-p buf)
+                (with-current-buffer buf (set-buffer-modified-p t)))))))))
 
   (defvar ui-leader-map)
 

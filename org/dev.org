@@ -66,7 +66,7 @@ vcs の次、utils の前に来ます。手前の層には頼れますが、util
 | =M-SPC c t= / =T= / =D= / =B= | テスト / 再実行 / デバッグ / ブレークポイント | =dev-run= |
 | =M-SPC a c= / =C= | Claude Code の起動 / エージェントを選んで起動 | =dev-ai= |
 | =M-SPC a a= | Apple Music の hydra（macOS） | =dev-apple-music= |
-| =M-SPC a v= / =m= / =d= | vterm / EMMS / docker | =ui-keys.el= |
+| =M-SPC a v= / =m= / =d= | vterm / EMMS / docker | =dev-term= / =dev-music= / =dev-docker= |
 
 
 * dev-lsp-bridge.el
@@ -86,8 +86,9 @@ LSP バックエンド（eglot / lsp-mode）を切り替えても、キーバイ
 | =dev-lsp-rename= | =M-SPC c r= | ポイントのシンボルを改名する |
 | =dev-lsp-format-buffer= | =M-SPC c f= | バッファを整形する。LSP が動いていなければ =indent-region= |
 
-呼び出すときは、Eglot の関数（ =eglot-code-actions= など）が定義されていればそれを、無ければ lsp-mode の関数を、
-どちらも無ければ（整形だけ） =indent-region= を使い、それでもだめならエラーにします（ =dev-lsp--dispatch= ）。
+呼び出すときは、今のバッファを管理しているバックエンドを選びます。Eglot が管理していれば Eglot の関数、
+=lsp-mode= が有効なら lsp-mode の関数です。どちらでもないときは、整形だけ =indent-region= （リージョンが無ければ
+バッファ全体）を使い、ほかはエラーにします（ =dev-lsp--dispatch= ）。
 
 *バックエンドの登録*
 
@@ -143,6 +144,7 @@ core 層の =core-switches= は、バックエンドのモジュールの名前�
 
   ;; バイトコンパイル時の警告を避けるための宣言（実体は各パッケージ／ライブラリ側にある）。
   (declare-function eglot-code-actions "eglot")
+  (declare-function eglot-managed-p "eglot")
   (declare-function eglot-format-buffer "eglot")
   (declare-function eglot-rename "eglot")
   (declare-function lsp-execute-code-action "lsp-mode")
@@ -151,16 +153,22 @@ core 層の =core-switches= は、バックエンドのモジュールの名前�
 
   ;;;###autoload
   (defun dev-lsp--dispatch (eglot-fn lsp-fn fallback-fn error-msg)
-    "Dispatch to the active LSP backend using EGLOT-FN, LSP-FN, or FALLBACK-FN.
-  Tries each in order via `fboundp'; calls it interactively if bound.
-  Signals `user-error' with ERROR-MSG when none is available.
-  FALLBACK-FN may be nil to skip the fallback clause."
+    "Dispatch to the LSP backend that manages this buffer.
+  Call EGLOT-FN when Eglot manages the buffer, or LSP-FN when `lsp-mode' is
+  on.  Otherwise call FALLBACK-FN, or signal `user-error' with ERROR-MSG when
+  FALLBACK-FN is nil."
     (cond
-     ((fboundp eglot-fn)   (call-interactively eglot-fn))
-     ((fboundp lsp-fn)     (call-interactively lsp-fn))
-     ((and fallback-fn
-           (fboundp fallback-fn)) (call-interactively fallback-fn))
+     ((and (fboundp 'eglot-managed-p) (eglot-managed-p))
+      (call-interactively eglot-fn))
+     ((bound-and-true-p lsp-mode) (call-interactively lsp-fn))
+     (fallback-fn (funcall fallback-fn))
      (t (user-error "%s" error-msg))))
+
+  (defun dev-lsp--indent ()
+    "Indent the active region, or the whole buffer when there is none."
+    (if (use-region-p)
+        (indent-region (region-beginning) (region-end))
+      (indent-region (point-min) (point-max))))
 
   ;;;###autoload
   (defun dev-lsp-code-actions ()
@@ -180,7 +188,7 @@ core 層の =core-switches= は、バックエンドのモジュールの名前�
   (defun dev-lsp-format-buffer ()
     "Format the current buffer via the LSP backend, else `indent-region'."
     (interactive)
-    (dev-lsp--dispatch #'eglot-format-buffer #'lsp-format-buffer #'indent-region
+    (dev-lsp--dispatch #'eglot-format-buffer #'lsp-format-buffer #'dev-lsp--indent
                        "No formatter available"))
 
   (defvar ui-leader-c-map)
@@ -594,7 +602,7 @@ vterm によるターミナルの設定です。プロジェクトごとにタ�
 
 - *vterm-toggle* — ターミナルの表示と非表示を切り替えます。 =vterm-toggle-scope= が =project= なので、プロジェクトごとに
   別のターミナルになります。
-  全画面にはしません（ =vterm-toggle-fullscreen-p= は =nil= ）。 =vterm-toggle-cd= を使うときは、ターミナルが無ければ作ります（ =vterm-toggle-cd-auto-create-buffer= は =t= ）。キーは =M-SPC a v= で、 =ui-keys.el= で割り当てます。
+  全画面にはしません（ =vterm-toggle-fullscreen-p= は =nil= ）。 =vterm-toggle-cd= を使うときは、ターミナルが無ければ作ります（ =vterm-toggle-cd-auto-create-buffer= は =t= ）。キーは =M-SPC a v= で、 =dev-term= が割り当てます。
 - *下へのドッキング* — vterm のバッファは、フレームの下に、高さ 0.3 のウィンドウで出します。専用のウィンドウで
   （ =dedicated= ）、見えているフレームで使い回します。
 - *Nano のパレットへの色合わせ* — =dev-term-apply-palette= が、vterm の色（ black、 red、 yellow、 blue、 white、
@@ -759,6 +767,17 @@ dev 層は、ui 層のモジュールを、ロードのときに無理に読み�
        (reusable-frames . visible)
        (window-height . 0.3))
      display-buffer-alist))
+
+  (defvar ui-leader-a-map)
+
+  (defun dev-term--bind-keys ()
+    "Bind `vterm-toggle' to M-SPC a v in the leader map when it exists."
+    (when (and (boundp 'ui-leader-a-map) (keymapp ui-leader-a-map))
+      (when (fboundp 'vterm-toggle)
+        (keymap-set ui-leader-a-map "v" #'vterm-toggle))))
+
+  ;; depth 90: ui-keymap--startup-init（depth 0）がマップを作った後に走らせる。
+  (add-hook 'after-init-hook #'dev-term--bind-keys 90)
 
   (provide 'dev-term)
 
@@ -1113,7 +1132,7 @@ Docker まわりの編集と操作です。
 - *メジャーモード* — =Dockerfile= 、 =Dockerfile.*= 、 =.dockerfile= は =dockerfile-mode= （ビルドのコマンドは =docker= ）、
   =docker-compose*.yml= は =docker-compose-mode= （ =dev-infra-modes= が入れます）、ふつうの YAML は =yaml-mode= で開きます。
 - *docker の操作* — =docker= の transient で、コンテナ、イメージ、ボリューム、ネットワークを扱います。キーは =M-SPC a d= で、
-  =ui-keys.el= が割り当てます。
+  =dev-docker= が割り当てます。
 - *TRAMP のコンテナ* — =tramp-container-method= を =docker= にして、 =/docker:<コンテナ>:/= のパスで、コンテナの中のファイルを
   編集できます。
 - *テンプレート* — tempel に、Dockerfile のひな形（ =FROM= 、 =WORKDIR= 、 =COPY= 、 =RUN= 、 =CMD= ）を登録します。
@@ -1179,6 +1198,17 @@ Docker まわりの編集と操作です。
         '((dockerfile "FROM " p n "WORKDIR /app" n "COPY . /app" n "RUN " p n "CMD [" p "]" n)))
       (add-to-list 'tempel-user-elements my:tempel-docker-templates)))
 
+  (defvar ui-leader-a-map)
+
+  (defun dev-docker--bind-keys ()
+    "Bind `docker' to M-SPC a d in the leader map when it exists."
+    (when (and (boundp 'ui-leader-a-map) (keymapp ui-leader-a-map))
+      (when (fboundp 'docker)
+        (keymap-set ui-leader-a-map "d" #'docker))))
+
+  ;; depth 90: ui-keymap--startup-init（depth 0）がマップを作った後に走らせる。
+  (add-hook 'after-init-hook #'dev-docker--bind-keys 90)
+
   (provide 'dev-docker)
   ;;; dev-docker.el ends here
 #+end_src
@@ -1197,7 +1227,7 @@ EMMS で音楽を再生するための設定です。外部のプレイヤー（
 - プレイヤーは =emms-player-mpv= 、 =emms-player-mplayer= の順で、メタデータは =emms-info-native= で読みます。
 - 履歴とキャッシュは、 =my:d:var= 以下の =emms/= に置きます。
 - Dired のバッファでは =E= で、ポイントのファイルやディレクトリを再生します（ =emms-play-dired= ）。
-- =dev-music-enable-p= を =nil= にすると、この設定をまとめて無効にできます。キー =M-SPC a m= は =ui-keys.el= で割り当てます。
+- =dev-music-enable-p= を =nil= にすると、この設定をまとめて無効にできます。キー =M-SPC a m= は =dev-music= が割り当てます。
 
 *なぜ :config を遅らせるのか*
 
@@ -1324,6 +1354,17 @@ EMMS で音楽を再生するための設定です。外部のプレイヤー（
   ;; emms 本体はまだロードされない（キーを押した瞬間に初めてロードされる）。
   (when dev-music-enable-p
     (add-hook 'dired-mode-hook #'dev-music--setup-dired))
+
+  (defvar ui-leader-a-map)
+
+  (defun dev-music--bind-keys ()
+    "Bind `emms' to M-SPC a m in the leader map when it exists."
+    (when (and (boundp 'ui-leader-a-map) (keymapp ui-leader-a-map))
+      (when (fboundp 'emms)
+        (keymap-set ui-leader-a-map "m" #'emms))))
+
+  ;; depth 90: ui-keymap--startup-init（depth 0）がマップを作った後に走らせる。
+  (add-hook 'after-init-hook #'dev-music--bind-keys 90)
 
   (provide 'dev-music)
 
@@ -2335,9 +2376,13 @@ radare2（ r2 ）で、バイナリを解析するためのコマンドです。
     "Open the current file at point in VS Code using `code -r -g'."
     (interactive)
     (when (buffer-file-name)
-      (async-shell-command
-       (format "code -r -g %s:%d:%d"
-               (buffer-file-name) (line-number-at-pos) (current-column)))))
+      ;; シェルを通さない（空白や記号を含むファイル名が壊れ、解釈もされる）。
+      ;; `code -g' の桁は 1 始まり。
+      (start-process "vscode" nil "code" "-r" "-g"
+                     (format "%s:%d:%d"
+                             (buffer-file-name)
+                             (line-number-at-pos nil t)
+                             (1+ (- (point) (line-beginning-position)))))))
 
   (defun my/show-env-variable (var)
     "Display the value of environment variable VAR in the echo area."

@@ -1000,6 +1000,20 @@ Org の拡張パッケージをまとめたモジュールです。
   ;; depth 90: ui-keymap--startup-init（depth 0）がマップを作った後に走らせる。
   (add-hook 'after-init-hook #'orgx-extensions--bind-keys 90)
 
+  (defun orgx-extensions--bind-roam-keys ()
+    "Bind the org-roam commands in `ui-leader-o-map' when the map exists."
+    (when (and (boundp 'ui-leader-o-map) (keymapp ui-leader-o-map))
+      (when (fboundp 'org-roam-node-find)
+        (keymap-set ui-leader-o-map "r" #'org-roam-node-find))
+      (when (fboundp 'org-roam-node-insert)
+        (keymap-set ui-leader-o-map "i" #'org-roam-node-insert))
+      (when (fboundp 'org-roam-buffer-toggle)
+        (keymap-set ui-leader-o-map "b" #'org-roam-buffer-toggle))
+      (when (fboundp 'org-roam-capture)
+        (keymap-set ui-leader-o-map "n" #'org-roam-capture))))
+
+  (add-hook 'after-init-hook #'orgx-extensions--bind-roam-keys 90)
+
   (provide 'orgx-extensions)
   ;;; orgx-extensions.el ends here
 #+end_src
@@ -1652,6 +1666,8 @@ Org のディレクトリの下に置く、軽い Markdown ノートの仕組み
 - 保存したあと（ =after-save-hook= ）、 =org-babel-tangle= を呼びます。このとき、Babel の実行の確認は求めず
   （ =org-confirm-babel-evaluate= を =nil= ）、変更のフックは止めます。保存が何度も繰り返されないよう、バッファローカルな
   「実行中」のフラグを使います。
+  時間で間引くことはしません。間引くと、間隔内に保存した別のファイルが tangle されず、生成物が古いまま残ります。
+  変更の無いバッファは保存しても =after-save-hook= が走らないので、同じ内容が 2 回 tangle されることもありません。
 - エラーになっても、保存の邪魔はしません。メッセージを出すだけです。
 - =org-mode-hook= で、バッファごとに、保存のフックをローカルに登録します。名前の無い関数ではなく、名前のある関数
   （ =orgx-auto-tangle--install-hook= ）にしているのは、 =remove-hook= で外せて、 =eval-buffer= を繰り返しても重複しないからです。
@@ -1721,17 +1737,6 @@ Org のディレクトリの下に置く、軽い Markdown ノートの仕組み
     (add-hook 'after-save-hook #'orgx-auto-tangle--maybe nil 'local))
 
   (add-hook 'org-mode-hook #'orgx-auto-tangle--install-hook)
-
-  ;; ---------------------------------------------------------------------------
-  ;; Emacs 31: timeout.el によるスロットリング
-  ;; ---------------------------------------------------------------------------
-  ;; 保存した Org 文書の tangle は、保存が連続すると（auto-save-visited-mode に加えて
-  ;; 明示的な C-x C-s）2 回走る。
-  ;; `timeout-throttle' は advice を設置し、一定間隔内の繰り返し呼び出しを 1 回に
-  ;; まとめる。上記の実行中フラグは維持する。スロットリングは頻度を制限するだけで、
-  ;; 非再入性を保証するものではないためである。
-  (when (and (require 'timeout nil t) (fboundp 'timeout-throttle))
-    (timeout-throttle #'orgx-auto-tangle--maybe 2.0))
 
   (provide 'orgx-auto-tangle)
   ;;; orgx-auto-tangle.el ends here
