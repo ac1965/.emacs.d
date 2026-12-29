@@ -1,14 +1,14 @@
 # AGENTS.md
 # ac1965/.emacs.d — Agent Instructions
 
-> 見出しは英語、本文は日本語。短く保つ。詳しい設計は Org 文書の散文と Commentary が正本。
+> 見出しは英語、本文は日本語。短く保つ。詳しい設計は Org 文書の散文と Commentary に書き、食い違うときはそちらを優先します。
 
 ## 1. Overview
 
 YAMASHITA Takao (ac1965) の個人用 Emacs 設定。Org 文書とコードを一体で管理する literate program で、
-**Org 文書が正本、`.el` などは tangle の派生物**。派生物は手で編集しない。
+**Org 文書が元になるファイルで、`.el` などはそこから tangle で作る生成物**。直すときは Org 文書を直し、生成物は手で編集しない。
 
-| 生成物 | 正本 |
+| 生成物 | 元になる文書 |
 |---|---|
 | `early-init.el`、`init.el`、`lisp/modules.el` | `org/boot.org` |
 | `lisp/core/*.el`、`lisp/features/*.el` | `org/<層>.org`（`core` / `ui` / `auth` / `completion` / `orgx` / `vcs` / `dev` / `utils`） |
@@ -43,7 +43,7 @@ Installation 節の `# build-info:begin` と `# build-info:end` の間は
 ```
 .emacs.d/
 ├── README.org      設計・索引・Makefile・図のソース・Changelog
-├── org/            層ごとの正本（boot, core, ui, auth, completion, orgx, vcs, dev, utils, personal, tools）
+├── org/            層ごとの元になる文書（boot, core, ui, auth, completion, orgx, vcs, dev, utils, personal, tools）
 ├── early-init.el
 ├── init.el
 ├── lisp/
