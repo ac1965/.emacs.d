@@ -259,7 +259,7 @@ tangle 先は =README.org= と同じ =.emacs.d/= からの相対パス（ =../= 
 | フォント | 等幅は JetBrains Mono、可変は Noto Sans JP、絵文字は Apple Color Emoji、サイズは 18 |
 | スイッチ | =my:use-ui= を =nano= 、 =my:use-lsp= を =eglot= にする |
 | org-roam-ui | ポートは 35901。起動のときにブラウザを開き、DB の変更を保存のたびに反映する |
-| mu4e | Homebrew の mu に付いてくる版があるときだけ。 =M-x mu4e= で使う（ =mbsync -a= で取得）。コンテキストは work と ty07 で、差出人と送信先もコンテキストで切り替わる（work は =mail.interfusion.jp= 、ty07 は =smtp.mail.me.com= 、どちらも 587 番） |
+| mu4e | Homebrew の mu に付いてくる版があるときだけ。 =M-x mu4e= で使う（ =mbsync -a= で取得）。コンテキストは work と ty07 で、差出人と送信先もコンテキストで切り替わる（work は =mail.interfusion.jp= 、ty07 は =smtp.mail.me.com= 、どちらも 587 番）。迷惑メールのフォルダは、一覧と件数から除く |
 | Python | インデントの推測のメッセージを出さない |
 | 自作スクリプト | 置き場を =trusted-content= に足す（flymake の sh / python 用） |
 | モード | =.ps1= は =powershell-mode= 、 =.bas= は =visual-basic-mode= |
@@ -538,9 +538,27 @@ machine smtp.mail.me.com login ac1965@ty07.net port 587 password <アプリ用�
   ;; シグネチャは message-signature を、コンテキストごとに持つ（切り替えると書きかけのメールも入れ替わる）。
   ;; 添付は種類によらず attachment で送る。標準は text/* が inline（本文に展開される）で、
   ;; C のソースなどが「添付ファイル」として扱われないメールソフトがあるため。
+  ;; 迷惑メールのフォルダ（/work/MEIWAKU と /work/迷惑メール）は、一覧と件数から除く。
+  ;; `mu4e-query-rewrite-function' で、すべての検索に除外の条件を足す。検索の式にフォルダ名が
+  ;; あるときは、そのまま検索するので、中を見るときは maildir:/work/MEIWAKU で探す（J でも移動できる）。
+  ;; ty07 の Inbox にある X-Spam-Flag: yes のメールは、銀行や注文の通知も含むので、除かない。
 
   (declare-function make-mu4e-context "mu4e-context")
   (declare-function mu4e-message-field "mu4e-message")
+
+  (defvar ac1965-mu4e-spam-maildirs '("/work/MEIWAKU" "/work/迷惑メール")
+    "Maildirs holding spam, left out of mu4e searches and counts.")
+
+  (defun ac1965--mu4e-exclude-spam (query)
+    "Return QUERY rewritten to leave out `ac1965-mu4e-spam-maildirs'.
+  Return QUERY unchanged when it already names one of those maildirs."
+    (if (seq-some (lambda (dir) (string-search dir query))
+                  ac1965-mu4e-spam-maildirs)
+        query
+      (concat (unless (string-blank-p query) (format "(%s) AND " query))
+              (mapconcat (lambda (dir) (format "NOT maildir:\"%s\"" dir))
+                         ac1965-mu4e-spam-maildirs
+                         " AND "))))
 
   (leaf mu4e
     :straight nil
@@ -551,6 +569,7 @@ machine smtp.mail.me.com login ac1965@ty07.net port 587 password <アプリ用�
     (require 'mu4e-context)
     (setopt mu4e-get-mail-command "mbsync -a"
             mu4e-change-filenames-when-moving t
+            mu4e-query-rewrite-function #'ac1965--mu4e-exclude-spam
             message-send-mail-function #'smtpmail-send-it
             mml-content-disposition-alist '((t . "attachment"))
             mu4e-context-policy 'pick-first
