@@ -215,12 +215,10 @@ OS ごとの既定は、macOS が =Menlo= と =Apple Color Emoji= 、Linux が =
       (add-hook 'after-make-frame-functions #'ui-font--apply-to-frame)
     (add-hook 'after-init-hook #'ui-font-apply))
 
-  ;; leaf の :when は「モジュールのロード時」に一度だけ評価される。通常起動では
-  ;; その時点で既にグラフィカルフレームがあるため (display-graphic-p) は機能するが、
-  ;; --daemon 起動時はモジュールのロード自体がフレームの無い状態で行われるため、
-  ;; :when (display-graphic-p) は常に nil と評価され、ligature が永久にロードされない
-  ;; という daemon 対応バグになっていた。フォント適用（上の ui-font--apply-to-frame）と
-  ;; 同じ「初回のグラフィカルフレームで一度だけ有効化する」パターンに揃える。
+  ;; leaf の :when は「モジュールのロード時」に一度だけ評価される。--daemon ではロードの時点で
+  ;; フレームが無く、:when (display-graphic-p) は常に nil になるため使わない。最初の
+  ;; グラフィカルなフレームで一度だけ有効にする処理は、
+  ;; `core-runtime-run-on-first-graphic-frame' に任せる。
   (leaf ligature
     :straight (ligature :type git :host github :repo "mickeynp/ligature.el")
     :require nil)
@@ -228,12 +226,9 @@ OS ごとの既定は、macOS が =Menlo= と =Apple Color Emoji= 、Linux が =
   (declare-function ligature-set-ligatures "ligature")
   (declare-function global-ligature-mode "ligature")
 
-  (defvar ui-font--ligature-activated-p nil
-    "Non-nil once ligature has been configured and enabled.")
-
   (defun ui-font--activate-ligature ()
     "ligature を require し、prog-mode 用の定義とグローバル有効化を行う。
-  `ui-font--maybe-activate-ligature' から一度だけ呼ばれる。"
+  最初のグラフィカルなフレームができた後に、一度だけ呼ばれる。"
     (require 'ligature)
     ;; prog-mode 用にリガチャを登録してから、グローバルに有効化する。
     ;; global-ligature-mode はグローバルなマイナーモードであるため、prog-mode-hook に
@@ -241,19 +236,10 @@ OS ごとの既定は、macOS が =Menlo= と =Apple Color Emoji= 、Linux が =
     (ligature-set-ligatures 'prog-mode '("->" "=>" "::" "===" "!=" "&&" "||"))
     (global-ligature-mode 1))
 
-  (defun ui-font--maybe-activate-ligature (&optional frame)
-    "FRAME がグラフィカルなら、初回に限り ligature を有効化する。
-  `after-make-frame-functions' （daemon）と `after-init-hook' （通常起動）の
-  両方から呼ばれる。通常起動の =after-init-hook= には引数が渡らないため、
-  FRAME は省略可能にし、その場合は `selected-frame' を見る。"
-    (when (and (not ui-font--ligature-activated-p)
-               (display-graphic-p (or frame (selected-frame))))
-      (setq ui-font--ligature-activated-p t)
-      (ui-font--activate-ligature)))
+  (declare-function core-runtime-run-on-first-graphic-frame "core-runtime")
 
-  (if (daemonp)
-      (add-hook 'after-make-frame-functions #'ui-font--maybe-activate-ligature)
-    (add-hook 'after-init-hook #'ui-font--maybe-activate-ligature))
+  (core-runtime-run-on-first-graphic-frame
+   (lambda (_frame) (ui-font--activate-ligature)))
 
   (provide 'ui-font)
   ;;; ui-font.el ends here

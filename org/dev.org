@@ -1287,7 +1287,7 @@ EMMS で音楽を再生するための設定です。外部のプレイヤー（
 
   (eval-when-compile (require 'leaf))
 
-  (declare-function my/ensure-directory-exists "init")
+  (declare-function my/ensure-directory-exists "early-init")
   (declare-function emms-all "emms-setup")
   (declare-function emms-default-players "emms-setup")
   (declare-function emms-mode-line-mode "emms-mode-line")
@@ -1436,6 +1436,14 @@ macOS でだけ使うため、 =my:modules= には載せません。 =personal/d
     "Return STRING escaped for use inside an AppleScript string literal."
     (replace-regexp-in-string "[\\\"]" "\\\\\\&" string))
 
+  (defun apple-music--when-running (&rest lines)
+    "Return AppleScript lines that run LINES inside Music.app only if it runs."
+    (append (list "if application \"Music\" is running then"
+                  "tell application \"Music\"")
+            lines
+            (list "end tell"
+                  "end if")))
+
   (defun apple-music--applescript (cmd &optional launch)
     "Send CMD to Music.app via osascript.  No-op on non-macOS systems.
     Unless LAUNCH is non-nil, do nothing when Music.app is not running, so a
@@ -1472,12 +1480,9 @@ macOS でだけ使うため、 =my:modules= には載せません。 =personal/d
     contains a comma stays in one piece.  Returns nil on non-macOS systems or
     when Music.app is not running."
     (let ((raw (apple-music--osascript
-                (list "if application \"Music\" is running then"
-                      "tell application \"Music\""
-                      "set AppleScript's text item delimiters to linefeed"
-                      "return (name of every playlist) as text"
-                      "end tell"
-                      "end if"))))
+                (apple-music--when-running
+                 "set AppleScript's text item delimiters to linefeed"
+                 "return (name of every playlist) as text"))))
       (when (and raw (not (string-empty-p raw)))
         (split-string raw "\n" t "[ \t]+"))))
 
@@ -1531,17 +1536,14 @@ macOS でだけ使うため、 =my:modules= には載せません。 =personal/d
     two in seconds).  Return nil when Music.app is not running or has no
     current track."
     (let ((raw (apple-music--osascript
-                (list "if application \"Music\" is running then"
-                      "tell application \"Music\""
-                      "set t to current track"
-                      "set pp to player position"
-                      "set dur to duration of t"
-                      (concat "return (name of t) & linefeed & (artist of t) & linefeed"
-                              " & (album of t) & linefeed & (player state as text)"
-                              " & linefeed & ((round pp) as text) & linefeed"
-                              " & ((round dur) as text)")
-                      "end tell"
-                      "end if"))))
+                (apple-music--when-running
+                 "set t to current track"
+                 "set pp to player position"
+                 "set dur to duration of t"
+                 (concat "return (name of t) & linefeed & (artist of t) & linefeed"
+                         " & (album of t) & linefeed & (player state as text)"
+                         " & linefeed & ((round pp) as text) & linefeed"
+                         " & ((round dur) as text)")))))
       (when (and raw (not (string-empty-p raw)))
         (let ((f (split-string raw "\n")))
           (when (= (length f) 6)
@@ -1628,22 +1630,19 @@ macOS でだけ使うため、 =my:modules= には載せません。 =personal/d
     At most `apple-music-search-limit' songs are returned.  Return nil when
     nothing matches or Music.app is not running."
     (let ((raw (apple-music--osascript
-                (list "if application \"Music\" is running then"
-                      "tell application \"Music\""
-                      (format "set rs to search (library playlist 1) for \"%s\" only songs"
-                              (apple-music--quote query))
-                      "set n to count of rs"
-                      (format "if n > %d then set n to %d"
-                              apple-music-search-limit apple-music-search-limit)
-                      "set out to {}"
-                      "repeat with i from 1 to n"
-                      "set t to item i of rs"
-                      "set end of out to (name of t) & tab & (artist of t)"
-                      "end repeat"
-                      "set AppleScript's text item delimiters to linefeed"
-                      "return out as text"
-                      "end tell"
-                      "end if"))))
+                (apple-music--when-running
+                 (format "set rs to search (library playlist 1) for \"%s\" only songs"
+                         (apple-music--quote query))
+                 "set n to count of rs"
+                 (format "if n > %d then set n to %d"
+                         apple-music-search-limit apple-music-search-limit)
+                 "set out to {}"
+                 "repeat with i from 1 to n"
+                 "set t to item i of rs"
+                 "set end of out to (name of t) & tab & (artist of t)"
+                 "end repeat"
+                 "set AppleScript's text item delimiters to linefeed"
+                 "return out as text"))))
       (when (and raw (not (string-empty-p raw)))
         (mapcar (lambda (line)
                   (let ((p (split-string line "\t")))
@@ -1697,23 +1696,20 @@ macOS でだけ使うため、 =my:modules= には載せません。 =personal/d
     ROWS is a list of (NAME . ARTIST) in play order and CURRENT is the 1-based
     index of the current track in it (0 if unknown)."
     (let ((raw (apple-music--osascript
-                (list "if application \"Music\" is running then"
-                      "tell application \"Music\""
-                      "set pl to current playlist"
-                      "set ns to name of every track of pl"
-                      "set ars to artist of every track of pl"
-                      "set cur to 0"
-                      "try"
-                      "set cur to index of current track"
-                      "end try"
-                      "set out to {(name of pl) & tab & (cur as text)}"
-                      "repeat with i from 1 to count of ns"
-                      "set end of out to (item i of ns) & tab & (item i of ars)"
-                      "end repeat"
-                      "set AppleScript's text item delimiters to linefeed"
-                      "return out as text"
-                      "end tell"
-                      "end if"))))
+                (apple-music--when-running
+                 "set pl to current playlist"
+                 "set ns to name of every track of pl"
+                 "set ars to artist of every track of pl"
+                 "set cur to 0"
+                 "try"
+                 "set cur to index of current track"
+                 "end try"
+                 "set out to {(name of pl) & tab & (cur as text)}"
+                 "repeat with i from 1 to count of ns"
+                 "set end of out to (item i of ns) & tab & (item i of ars)"
+                 "end repeat"
+                 "set AppleScript's text item delimiters to linefeed"
+                 "return out as text"))))
       (when (and raw (not (string-empty-p raw)))
         (let* ((lines (split-string raw "\n"))
                (head (split-string (car lines) "\t")))
@@ -1733,13 +1729,10 @@ macOS でだけ使うため、 =my:modules= には載せません。 =personal/d
     The current track is marked and preselected."
     (interactive)
     (let ((builtin (apple-music--osascript
-                    (list "if application \"Music\" is running then"
-                          "tell application \"Music\""
-                          "set pl to current playlist"
-                          "if name of pl is name of library playlist 1 then return \"true\""
-                          "return ((special kind of pl) is not none) as text"
-                          "end tell"
-                          "end if")))
+                    (apple-music--when-running
+                     "set pl to current playlist"
+                     "if name of pl is name of library playlist 1 then return \"true\""
+                     "return ((special kind of pl) is not none) as text")))
           (data nil))
       (cond
        ((equal builtin "true")
@@ -1759,20 +1752,17 @@ macOS でだけ使うため、 =my:modules= には載せません。 =personal/d
     ROWS is a list of (NAME ARTIST ID), sorted by disc and track number; ID is
     the persistent ID used to play the track."
     (let ((raw (apple-music--osascript
-                (list "if application \"Music\" is running then"
-                      "tell application \"Music\""
-                      "set al to album of current track"
-                      "set ts to (every track of library playlist 1 whose album is al)"
-                      "set out to {al}"
-                      "repeat with t in ts"
-                      (concat "set end of out to ((disc number of t) as text) & tab"
-                              " & ((track number of t) as text) & tab & (name of t)"
-                              " & tab & (artist of t) & tab & (persistent ID of t)")
-                      "end repeat"
-                      "set AppleScript's text item delimiters to linefeed"
-                      "return out as text"
-                      "end tell"
-                      "end if"))))
+                (apple-music--when-running
+                 "set al to album of current track"
+                 "set ts to (every track of library playlist 1 whose album is al)"
+                 "set out to {al}"
+                 "repeat with t in ts"
+                 (concat "set end of out to ((disc number of t) as text) & tab"
+                         " & ((track number of t) as text) & tab & (name of t)"
+                         " & tab & (artist of t) & tab & (persistent ID of t)")
+                 "end repeat"
+                 "set AppleScript's text item delimiters to linefeed"
+                 "return out as text"))))
       (when (and raw (not (string-empty-p raw)))
         (let* ((lines (split-string raw "\n"))
                (rows (mapcar (lambda (line) (split-string line "\t")) (cdr lines)))
@@ -1853,13 +1843,10 @@ macOS でだけ使うため、 =my:modules= には載せません。 =personal/d
     (unless (process-live-p apple-music--mode-line-process)
       (setq apple-music--mode-line-process
             (apple-music--osascript-async
-             (list "if application \"Music\" is running then"
-                   "tell application \"Music\""
-                   "set t to current track"
-                   (concat "return (name of t) & tab & (artist of t) & tab"
-                           " & (player state as text)")
-                   "end tell"
-                   "end if")
+             (apple-music--when-running
+              "set t to current track"
+              (concat "return (name of t) & tab & (artist of t) & tab"
+                      " & (player state as text)"))
              #'apple-music--mode-line-set))))
 
   (define-minor-mode apple-music-mode-line-mode

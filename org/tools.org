@@ -1981,10 +1981,8 @@ PREFIX is the key sequence leading to MAP, as a string, for the messages."
         (accept-process-output nil 0.2))
       (null (get-buffer-process buffer))))
 
-  (defun smoketest--layers ()
-    "Check the core, ui, auth, dev and utils layers."
-    (smoketest--section "各層: core / ui / auth / dev / utils")
-    ;; core
+  (defun smoketest--layer-core ()
+    "Check the core layer."
     (smoketest--check "core: 履歴系のモードは起動時には有効にせず、アイドル時に有効にする予約がある"
       (and (not (bound-and-true-p recentf-mode))
            (not (bound-and-true-p savehist-mode))
@@ -2029,8 +2027,10 @@ PREFIX is the key sequence leading to MAP, as a string, for the messages."
                                 times))
                         (and (cdr times)
                              (equal times (sort (copy-sequence times) #'<))))))
-          (kill-buffer "*Modules*"))))
-    ;; ui
+          (kill-buffer "*Modules*")))))
+
+  (defun smoketest--layer-ui ()
+    "Check the ui layer."
     (smoketest--check "ui: popper が有効で、M-SPC w p / n / P がコマンド"
       (and (bound-and-true-p popper-mode)
            (cl-every (lambda (k) (commandp (lookup-key ui-leader-w-map (kbd k))))
@@ -2041,81 +2041,6 @@ PREFIX is the key sequence leading to MAP, as a string, for the messages."
       (let ((problems (smoketest--keymap-problems ui-leader-map "M-SPC")))
         (when problems (smoketest--say "  %s" (string-join problems "\n  ")))
         (null problems)))
-    ;; auth
-    (smoketest--check "auth: サービス一覧の各項目が :label :host :user を持つ"
-      (and auth-gpg-services
-           (cl-every (lambda (s) (and (plist-get s :label) (plist-get s :host)
-                                      (plist-get s :user)))
-                     auth-gpg-services)))
-    (smoketest--check "auth: gpg があり、auth-sources が空でない"
-      (and (executable-find "gpg") auth-sources))
-    (smoketest--check "auth: my/auth-gpg-verify が有無を示し、秘密は先頭 4 文字しか出さない"
-      (cl-letf (((symbol-function 'auth-gpg--lookup-all)
-                 (lambda (services)
-                   (list (cons (nth 0 services) (list :secret "abcdefghijkl"))
-                         (cons (nth 1 services) nil)))))
-        (my/auth-gpg-verify)
-        (prog1 (with-current-buffer "*Auth-GPG Status*"
-                 (let ((text (buffer-string)))
-                   (and (string-match-p "PRESENT" text)
-                        (string-match-p "MISSING" text)
-                        (string-match-p "gpg: " text)
-                        (string-match-p "abcd…" text)
-                        (not (string-match-p "efghijkl" text)))))
-          (kill-buffer "*Auth-GPG Status*"))))
-    ;; dev
-    (smoketest--check "dev: Eglot が Python・C・Go のサーバを知っている"
-      (cl-every (lambda (mode)
-                  (cl-some (lambda (e)
-                             (let ((m (car e)))
-                               (memq mode (mapcar (lambda (x) (if (consp x) (car x) x))
-                                                  (if (listp m) m (list m))))))
-                           (progn (require 'eglot) eglot-server-programs)))
-                '(python-ts-mode c-ts-mode go-ts-mode)))
-    (smoketest--check "dev: 整形・スニペット・プロジェクトのコマンド"
-      (and (fboundp 'apheleia-global-mode) (commandp 'tempel-insert)
-           (commandp 'project-find-file)))
-    (smoketest--check "dev-ai: agent-shell が autoload で呼べ、既定は claude のログインで認証する"
-      (and (commandp 'agent-shell) (commandp 'agent-shell-anthropic-start-claude-code)
-           (progn (require 'agent-shell-anthropic)
-                  (dev-ai--configure-agent-shell)
-                  (eq (alist-get :login agent-shell-anthropic-authentication) t))))
-    (smoketest--check "dev-ai: api-key にすると、personal 層が渡した関数で認証する（キーの値は代役）"
-      (let ((dev-ai-agent-authentication 'api-key)
-            (dev-ai-anthropic-key-function (lambda () "sk-fake")))
-        (prog1 (progn (dev-ai--configure-agent-shell)
-                      (and (functionp (alist-get :api-key agent-shell-anthropic-authentication))
-                           (equal (funcall (alist-get :api-key agent-shell-anthropic-authentication))
-                                  "sk-fake")))
-          (let ((dev-ai-agent-authentication 'login)) (dev-ai--configure-agent-shell)))))
-    (smoketest--check "dev-ai: api-key でも関数が無ければ、警告して claude のログインに落ちる"
-      (let ((dev-ai-agent-authentication 'api-key)
-            (dev-ai-anthropic-key-function nil))
-        (cl-letf (((symbol-function 'display-warning) #'ignore))
-          (eq (alist-get :login (dev-ai--agent-authentication)) t))))
-    (smoketest--check "dev-ai: personal 層が dev-ai-anthropic-key-function を渡している"
-      (eq dev-ai-anthropic-key-function 'personal-credentials-anthropic-key))
-    (smoketest--check "dev-ai: M-SPC a c / C が agent-shell のコマンドで、aidermacs には割り当てていない"
-      ;; M-SPC a a は Apple Music の hydra（dev-apple-music）が使う。
-      (and (eq (lookup-key ui-leader-a-map (kbd "c")) 'agent-shell-anthropic-start-claude-code)
-           (eq (lookup-key ui-leader-a-map (kbd "C")) 'agent-shell)
-           (not (eq (lookup-key ui-leader-a-map (kbd "a")) 'aidermacs-transient-menu))))
-    (smoketest--check "dev-ai: Claude Code の ACP クライアント（claude-agent-acp）がある"
-      (or (executable-find "claude-agent-acp")
-          (progn (smoketest--say "  claude-agent-acp が無い（npm i -g @zed-industries/claude-agent-acp）") nil)))
-    (smoketest--check "dev: consult-eglot・devdocs・treesit-fold が autoload で呼べ、M-SPC c s / K / z に割り当てがある"
-      (and (commandp 'consult-eglot-symbols) (commandp 'devdocs-lookup)
-           (commandp 'treesit-fold-toggle)
-           (eq (lookup-key ui-leader-c-map (kbd "s")) 'consult-eglot-symbols)
-           (eq (lookup-key ui-leader-c-map (kbd "K")) 'devdocs-lookup)
-           (eq (lookup-key ui-leader-c-map (kbd "z")) 'treesit-fold-toggle)))
-    (smoketest--check "dev: tree-sitter のバッファで treesit-fold が有効になる（python-ts-mode）"
-      (with-temp-buffer
-        (python-ts-mode)
-        (insert "def f():\n    return 1\n")
-        (dev-navigation--maybe-treesit-fold)
-        (and (bound-and-true-p treesit-fold-mode)
-             (progn (goto-char (point-min)) (treesit-fold-toggle) t))))
     (smoketest--check "ui: tab-bar は共有の設定ではタブが 2 つ以上になるまでバーを出さず、起動時は有効にしない（personal の ac1965 は起動時に表示）。M-SPC w t / x / [ / ] / T がタブのコマンド"
       (and (if (featurep 'ac1965)
                (and (eq tab-bar-show t) (bound-and-true-p tab-bar-mode))
@@ -2236,7 +2161,86 @@ PREFIX is the key sequence leading to MAP, as a string, for the messages."
            (eq (command-remapping 'describe-key) 'helpful-key)
            (eq (command-remapping 'describe-command) 'helpful-command)
            (commandp 'helpful-at-point)
-           (eq (lookup-key ui-leader-h-map (kbd ".")) 'helpful-at-point)))
+           (eq (lookup-key ui-leader-h-map (kbd ".")) 'helpful-at-point))))
+
+  (defun smoketest--layer-auth ()
+    "Check the auth layer."
+    (smoketest--check "auth: サービス一覧の各項目が :label :host :user を持つ"
+      (and auth-gpg-services
+           (cl-every (lambda (s) (and (plist-get s :label) (plist-get s :host)
+                                      (plist-get s :user)))
+                     auth-gpg-services)))
+    (smoketest--check "auth: gpg があり、auth-sources が空でない"
+      (and (executable-find "gpg") auth-sources))
+    (smoketest--check "auth: my/auth-gpg-verify が有無を示し、秘密は先頭 4 文字しか出さない"
+      (cl-letf (((symbol-function 'auth-gpg--lookup-all)
+                 (lambda (services)
+                   (list (cons (nth 0 services) (list :secret "abcdefghijkl"))
+                         (cons (nth 1 services) nil)))))
+        (my/auth-gpg-verify)
+        (prog1 (with-current-buffer "*Auth-GPG Status*"
+                 (let ((text (buffer-string)))
+                   (and (string-match-p "PRESENT" text)
+                        (string-match-p "MISSING" text)
+                        (string-match-p "gpg: " text)
+                        (string-match-p "abcd…" text)
+                        (not (string-match-p "efghijkl" text)))))
+          (kill-buffer "*Auth-GPG Status*")))))
+
+  (defun smoketest--layer-dev ()
+    "Check the dev layer."
+    (smoketest--check "dev: Eglot が Python・C・Go のサーバを知っている"
+      (cl-every (lambda (mode)
+                  (cl-some (lambda (e)
+                             (let ((m (car e)))
+                               (memq mode (mapcar (lambda (x) (if (consp x) (car x) x))
+                                                  (if (listp m) m (list m))))))
+                           (progn (require 'eglot) eglot-server-programs)))
+                '(python-ts-mode c-ts-mode go-ts-mode)))
+    (smoketest--check "dev: 整形・スニペット・プロジェクトのコマンド"
+      (and (fboundp 'apheleia-global-mode) (commandp 'tempel-insert)
+           (commandp 'project-find-file)))
+    (smoketest--check "dev-ai: agent-shell が autoload で呼べ、既定は claude のログインで認証する"
+      (and (commandp 'agent-shell) (commandp 'agent-shell-anthropic-start-claude-code)
+           (progn (require 'agent-shell-anthropic)
+                  (dev-ai--configure-agent-shell)
+                  (eq (alist-get :login agent-shell-anthropic-authentication) t))))
+    (smoketest--check "dev-ai: api-key にすると、personal 層が渡した関数で認証する（キーの値は代役）"
+      (let ((dev-ai-agent-authentication 'api-key)
+            (dev-ai-anthropic-key-function (lambda () "sk-fake")))
+        (prog1 (progn (dev-ai--configure-agent-shell)
+                      (and (functionp (alist-get :api-key agent-shell-anthropic-authentication))
+                           (equal (funcall (alist-get :api-key agent-shell-anthropic-authentication))
+                                  "sk-fake")))
+          (let ((dev-ai-agent-authentication 'login)) (dev-ai--configure-agent-shell)))))
+    (smoketest--check "dev-ai: api-key でも関数が無ければ、警告して claude のログインに落ちる"
+      (let ((dev-ai-agent-authentication 'api-key)
+            (dev-ai-anthropic-key-function nil))
+        (cl-letf (((symbol-function 'display-warning) #'ignore))
+          (eq (alist-get :login (dev-ai--agent-authentication)) t))))
+    (smoketest--check "dev-ai: personal 層が dev-ai-anthropic-key-function を渡している"
+      (eq dev-ai-anthropic-key-function 'personal-credentials-anthropic-key))
+    (smoketest--check "dev-ai: M-SPC a c / C が agent-shell のコマンドで、aidermacs には割り当てていない"
+      ;; M-SPC a a は Apple Music の hydra（dev-apple-music）が使う。
+      (and (eq (lookup-key ui-leader-a-map (kbd "c")) 'agent-shell-anthropic-start-claude-code)
+           (eq (lookup-key ui-leader-a-map (kbd "C")) 'agent-shell)
+           (not (eq (lookup-key ui-leader-a-map (kbd "a")) 'aidermacs-transient-menu))))
+    (smoketest--check "dev-ai: Claude Code の ACP クライアント（claude-agent-acp）がある"
+      (or (executable-find "claude-agent-acp")
+          (progn (smoketest--say "  claude-agent-acp が無い（npm i -g @zed-industries/claude-agent-acp）") nil)))
+    (smoketest--check "dev: consult-eglot・devdocs・treesit-fold が autoload で呼べ、M-SPC c s / K / z に割り当てがある"
+      (and (commandp 'consult-eglot-symbols) (commandp 'devdocs-lookup)
+           (commandp 'treesit-fold-toggle)
+           (eq (lookup-key ui-leader-c-map (kbd "s")) 'consult-eglot-symbols)
+           (eq (lookup-key ui-leader-c-map (kbd "K")) 'devdocs-lookup)
+           (eq (lookup-key ui-leader-c-map (kbd "z")) 'treesit-fold-toggle)))
+    (smoketest--check "dev: tree-sitter のバッファで treesit-fold が有効になる（python-ts-mode）"
+      (with-temp-buffer
+        (python-ts-mode)
+        (insert "def f():\n    return 1\n")
+        (dev-navigation--maybe-treesit-fold)
+        (and (bound-and-true-p treesit-fold-mode)
+             (progn (goto-char (point-min)) (treesit-fold-toggle) t))))
     (smoketest--check "dev-run: テストのコマンドをプロジェクトの種類から決める"
       (let ((dir (file-name-as-directory (make-temp-file "smoketest-run-" t))))
         (unwind-protect
@@ -2273,7 +2277,17 @@ PREFIX is the key sequence leading to MAP, as a string, for the messages."
            (commandp 'dape) (fboundp 'envrc-global-mode)
            ;; direnv が無い環境では、envrc を有効にしない（バッファを開くたびに警告が出る）。
            (or (executable-find "direnv") (not (bound-and-true-p envrc-global-mode)))))
-    ;; utils
+    (smoketest--check "dev: docker-compose のファイルは docker-compose-mode、ほかの YAML は yaml-mode で開く（絶対パスで照合）"
+      (let ((dir (file-name-as-directory temporary-file-directory)))
+        (and (eq (assoc-default (concat dir "docker-compose.yml") auto-mode-alist #'string-match)
+                 'docker-compose-mode)
+             (eq (assoc-default (concat dir "docker-compose.override.yaml") auto-mode-alist #'string-match)
+                 'docker-compose-mode)
+             (eq (assoc-default (concat dir "other.yml") auto-mode-alist #'string-match)
+                 'yaml-mode)))))
+
+  (defun smoketest--layer-utils ()
+    "Check the utils layer."
     (smoketest--check "utils: 汎用コマンドが対話的に呼べる"
       (cl-every #'commandp '(my/smart-kill-buffer my/indent-buffer my/scratch-new
                              my/toggle-debug-on-error my/open-emacs-config
@@ -2303,16 +2317,17 @@ PREFIX is the key sequence leading to MAP, as a string, for the messages."
                 (kill-buffer)))
           (delete-file file)))))
 
+  (defun smoketest--layers ()
+    "Check the core, ui, auth, dev and utils layers."
+    (smoketest--section "各層: core / ui / auth / dev / utils")
+    (smoketest--layer-core)
+    (smoketest--layer-ui)
+    (smoketest--layer-auth)
+    (smoketest--layer-dev)
+    (smoketest--layer-utils))
+
   (defun smoketest--completion ()
     "Actually complete in scratch buffers."
-    (smoketest--check "dev: docker-compose のファイルは docker-compose-mode、ほかの YAML は yaml-mode で開く（絶対パスで照合）"
-      (let ((dir (file-name-as-directory temporary-file-directory)))
-        (and (eq (assoc-default (concat dir "docker-compose.yml") auto-mode-alist #'string-match)
-                 'docker-compose-mode)
-             (eq (assoc-default (concat dir "docker-compose.override.yaml") auto-mode-alist #'string-match)
-                 'docker-compose-mode)
-             (eq (assoc-default (concat dir "other.yml") auto-mode-alist #'string-match)
-                 'yaml-mode))))
     (smoketest--section "補完の実動作")
     (with-temp-buffer
       (emacs-lisp-mode)
@@ -4570,8 +4585,19 @@ posframe、ligature、nano-modeline などを、最初のグラフィカルな�
 既定では、コミット済みの状態を clone するので、未コミットの変更は、検査の対象になりません。 =--working-tree= を付けると、
 =--root= の未コミットの状態（追跡中のファイルと、新しいファイル）も、clone に重ねます。コミットの前の確認に使えます。
 
+#+NAME: py-subprocess-helpers
+#+begin_src python :tangle no
+  def run(cmd, cwd, env=None, timeout=900):
+      return subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout)
+
+
+  def tail(proc, n=TAIL_LINES, limit=TAIL_CHARS):
+      text = (proc.stdout + proc.stderr).strip().splitlines()
+      return " | ".join(text[-n:])[:limit]
+#+end_src
+
 #+NAME: test-fresh-py-src
-#+begin_src python
+#+begin_src python :noweb no-export
   #!/usr/bin/env python3
   """Rebuild this configuration from a fresh clone and check that it works.
 
@@ -4615,13 +4641,12 @@ posframe、ligature、nano-modeline などを、最初のグラフィカルな�
       return ok
 
 
-  def run(cmd, cwd, env=None, timeout=900):
-      return subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout)
+  # tail() が残す行数と文字数の既定値
+  TAIL_LINES = 6
+  TAIL_CHARS = 400
 
 
-  def tail(proc, n=6):
-      text = (proc.stdout + proc.stderr).strip().splitlines()
-      return " | ".join(text[-n:])[:400]
+  <<py-subprocess-helpers>>
 
 
   def main(argv: list[str]) -> int:
@@ -4906,7 +4931,7 @@ launchctl unload ~/Library/LaunchAgents/net.ty07.emacs-auto-refactor.plist   # �
 毎週日曜の 3:30 に動きます。できたブランチは、 =git log auto/refactor-*= で見つけて、差分を確かめてからマージします。
 
 #+NAME: auto-refactor-py-src
-#+begin_src python
+#+begin_src python :noweb no-export
   #!/usr/bin/env python3
   """Let Claude Code fix byte-compile and checkdoc warnings in a throw-away clone.
 
@@ -4958,13 +4983,12 @@ launchctl unload ~/Library/LaunchAgents/net.ty07.emacs-auto-refactor.plist   # �
   - コミットはしません。警告と関係ない変更はしません。直せない警告は、直さずに理由を報告してください。"""
 
 
-  def run(cmd, cwd, env=None, timeout=900):
-      return subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout)
+  # tail() が残す行数と文字数の既定値
+  TAIL_LINES = 8
+  TAIL_CHARS = 600
 
 
-  def tail(proc, n=8):
-      text = (proc.stdout + proc.stderr).strip().splitlines()
-      return " | ".join(text[-n:])[:600]
+  <<py-subprocess-helpers>>
 
 
   def cache_dir() -> Path:

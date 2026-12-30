@@ -1229,29 +1229,25 @@ macOS のマシンごとの設定です。 =personal/user.el= が、macOS のと
 
   ;; マウス / スクロール — Logitech MX Ergo S
   ;; leaf の :when (display-graphic-p) は「モジュールのロード時」に一度だけ
-  ;; 評価される。--daemon 起動時はその時点で実フレームが無いため常に nil と
-  ;; なり、これらのスクロール設定が永久に適用されない（ligature 等と同じ
-  ;; daemon 対応バグ）。パッケージの require は不要な単なる setopt なので、
-  ;; 初回のグラフィカルフレームができた時点で一度だけ適用する関数に変更した。
-  (defvar ac1965--mouse-configured-p nil)
+  ;; 評価され、--daemon ではロードの時点でフレームが無いため常に nil になる。
+  ;; そのため、最初のグラフィカルなフレームができた時点で一度だけ適用する。
+  (defun ac1965--configure-mouse (_frame)
+    "マウス／スクロールの設定を適用する。"
+    (setopt scroll-step                       1
+            scroll-conservatively             101
+            scroll-preserve-screen-position   t
+            scroll-margin                     3
+            mouse-wheel-scroll-amount         '(3 ((shift) . 1) ((meta) . nil) ((control) . nil))
+            mouse-wheel-progressive-speed     nil
+            mouse-wheel-follow-mouse          t
+            pixel-scroll-precision-use-momentum nil))
 
-  (defun ac1965--maybe-configure-mouse (&optional frame)
-    "FRAME がグラフィカルなら、初回に限りマウス／スクロール設定を適用する。"
-    (unless ac1965--mouse-configured-p
-      (when (display-graphic-p (or frame (selected-frame)))
-        (setq ac1965--mouse-configured-p t)
-        (setopt scroll-step                       1
-                scroll-conservatively             101
-                scroll-preserve-screen-position   t
-                scroll-margin                     3
-                mouse-wheel-scroll-amount         '(3 ((shift) . 1) ((meta) . nil) ((control) . nil))
-                mouse-wheel-progressive-speed     nil
-                mouse-wheel-follow-mouse          t
-                pixel-scroll-precision-use-momentum nil))))
+  ;; 本ファイルは modules.el より前にロードされ、この時点では共通の関数がまだ無いので、
+  ;; `core-runtime' のロードを待って登録する。
+  (declare-function core-runtime-run-on-first-graphic-frame "core-runtime")
 
-  (if (daemonp)
-      (add-hook 'after-make-frame-functions #'ac1965--maybe-configure-mouse)
-    (add-hook 'after-init-hook #'ac1965--maybe-configure-mouse))
+  (with-eval-after-load 'core-runtime
+    (core-runtime-run-on-first-graphic-frame #'ac1965--configure-mouse))
 
   ;; Apple Music の操作（dev-apple-music）は、macOS でだけ追加で読み込む。
   ;; 本ファイルは modules.el より前にロードされるので、この時点で my:modules-extra へ足せる。
