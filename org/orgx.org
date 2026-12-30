@@ -2233,7 +2233,8 @@ Org の文字の見た目を、さらに整えるモジュールです。標準�
 =personal/user.el= が =my:modules-extra= に加えます。これが無くても、Org の機能は完全です。
 
 - *valign* — テーブルの桁を、ピクセル単位でそろえます。和文と英数字が混ざったテーブルで、桁がずれるのを防ぎます。
-  =org-mode= のバッファごとに有効になります。30 万文字を超える巨大なバッファでは、再描画の負担が無視できないので、無効にします。
+  =org-mode= のバッファごとに有効になります。30 万文字を超える巨大なバッファでは、再描画の負担が無視できないので、有効にしません。
+  グラフィカルなフレームが無いあいだ（デーモンの再起動直後など）も有効にせず、最初のフレームができた時点で適用します。
 - *org-appear* — カーソルが入ったときだけ、強調のマーカー、リンクの括弧、上付き・下付きのマーカーを表示します
   （ =org-appear-autoemphasis= 、 =org-appear-autolinks= 、 =org-appear-autosubmarkers= ）。ふだんは、
   =org-hide-emphasis-markers= のとおり、隠れています。
@@ -2256,7 +2257,9 @@ Org の文字の見た目を、さらに整えるモジュールです。標準�
   ;; - ピクセル精度のテーブル整列のため、Org バッファごとに valign-mode を有効化する
   ;; - カーソルが入ったときに強調マーカーを自動表示する org-appear-mode を有効化する
   ;; - 強調・リンク・上下付きのマーカーに対して org-appear を設定する
-  ;; - 30 万文字を超える巨大バッファでは valign-mode を無効にする
+  ;; - 30 万文字を超える巨大バッファでは valign-mode を有効にしない
+  ;; - valign はグラフィカルなフレームでだけ働く（ほかでは警告を出すだけ）ので、フレームが無いときは
+  ;;   有効にせず、デーモンでは最初のグラフィカルなフレームができた時点で、開いている Org バッファに適用する
   ;;
   ;; ロード経路:
   ;;
@@ -2268,14 +2271,37 @@ Org の文字の見た目を、さらに整えるモジュールです。標準�
 
   (eval-when-compile (require 'leaf))
 
-  (leaf valign :straight t :after org :require t :hook (org-mode-hook . valign-mode))
+  (declare-function valign-mode "valign")
 
-  ;; 巨大な Org バッファでは valign の再描画コストが無視できないため、
-  ;; 一定サイズを超えるバッファでは無効化する。
-  (add-hook 'org-mode-hook
-            (lambda ()
-              (when (> (buffer-size) 300000)
-                (valign-mode -1))))
+  (defun orgx-typography--maybe-valign ()
+    "Enable `valign-mode' here if a graphical frame can show its result.
+  Buffers larger than 300,000 characters are skipped, as redisplay gets slow."
+    (when-let* (((<= (buffer-size) 300000))
+                (frame (seq-find #'display-graphic-p (frame-list))))
+      (let ((buffer (current-buffer)))
+        (with-selected-frame frame
+          (with-current-buffer buffer
+            (valign-mode 1))))))
+
+  (defun orgx-typography--valign-open-buffers (frame)
+    "Enable `valign-mode' in Org buffers once graphical FRAME exists."
+    (run-with-timer
+     0 nil
+     (lambda ()
+       (when (and (frame-live-p frame) (display-graphic-p frame))
+         (dolist (buffer (buffer-list))
+           (with-current-buffer buffer
+             (when (and (derived-mode-p 'org-mode)
+                        (not (bound-and-true-p valign-mode)))
+               (orgx-typography--maybe-valign))))))))
+
+  (leaf valign :straight t :after org :require t)
+
+  (add-hook 'org-mode-hook #'orgx-typography--maybe-valign)
+
+  (when (daemonp)
+    (add-hook 'after-make-frame-functions #'orgx-typography--valign-open-buffers))
+
   ;; org-appear-autoemphasis、org-appear-autolinks、org-appear-autosubmarkers は
   ;; defcustom であり、:custom で設定する。
   (leaf org-appear
