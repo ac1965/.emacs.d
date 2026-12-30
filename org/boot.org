@@ -1548,6 +1548,50 @@ personal がすでに追記した値を上書きすることはないので、�
     (let ((inhibit-message t))
       (apply #'message (concat "[modules] " format-string) args)))
 
+  (defconst modules--on-demand
+    '(dev-lsp-eglot dev-lsp-mode
+      ui-doom-modeline ui-nano-modeline ui-doom-nano-modeline
+      ui-nano-palette ui-nano-modeline-items
+      orgx-roam-ui)
+    "Modules that are in no list on purpose and are loaded on demand.
+  `scripts/check_modules.py' reads this list too.")
+
+  (defconst modules--lisp-directory
+    (file-name-directory (or load-file-name buffer-file-name
+                             (locate-user-emacs-file "lisp/modules.el")))
+    "Directory that holds core/ and features/.")
+
+  (defun modules--layer (feature)
+    "Return `core' or `features' when FEATURE is one of this configuration's.
+  Return nil for any other feature."
+    (let ((name (symbol-name feature)))
+      (when (string-match-p
+             "\\`\\(core\\|ui\\|auth\\|completion\\|orgx\\|vcs\\|dev\\|utils\\)-" name)
+        (seq-find (lambda (layer)
+                    (file-exists-p
+                     (expand-file-name (format "%s/%s.el" layer name)
+                                       modules--lisp-directory)))
+                  '(core features)))))
+
+  (defun modules--report-violations (mod before)
+    "Log the layer rules broken while MOD was loaded.
+  BEFORE is the value of `features' from before MOD was required, so the
+  features in front of it are the ones MOD brought in."
+    (let ((order (append my:modules my:modules-extra))
+          (tail features))
+      (while (and tail (not (eq tail before)))
+        (let* ((dep (pop tail))
+               (layer (and (not (eq dep mod)) (modules--layer dep))))
+          (cond
+           ((null layer))
+           ((and (eq layer 'features) (eq (modules--layer mod) 'core))
+            (modules--log "違反: core の %s が features の %s を require した" mod dep))
+           ((memq dep (cdr (memq mod order)))
+            (modules--log "違反: %s が、一覧で後ろにある %s を require した" mod dep))
+           ((not (or (memq dep order) (memq dep modules--on-demand)))
+            (modules--log "違反: %s の読み込み中に、一覧に無い %s が読み込まれた"
+                          mod dep)))))))
+
   (defun modules--require-and-replay (feature)
     "Require FEATURE and run the startup hook functions it added late.
   A module loaded after a startup hook has run (idle-time loading) adds
@@ -1559,7 +1603,9 @@ personal がすでに追記した値を上書きすることはないので、�
                                 window-setup-hook)))
            (before (mapcar (lambda (h) (cons h (ensure-list (default-value h))))
                            hooks))
+           (features-before features)
            (ok (modules--require-safe feature)))
+      (modules--report-violations feature features-before)
       (dolist (hook hooks)
         (dolist (fn (seq-remove
                      (lambda (f) (member f (cdr (assq hook before))))

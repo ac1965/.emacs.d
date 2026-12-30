@@ -77,12 +77,15 @@ Installation 節の `# build-info:begin` と `# build-info:end` の間は
 - 任意の拡張は `my:modules-extra`（`personal/user.el` で設定）。
 - `core` は `features` を `require` しない。`features` は `my:modules` で後ろにあるモジュールを `require`
   しない。`make check-modules` が検査する。
+  起動中の読み込みで反した場合と、どの一覧にも無いモジュールが読み込まれた場合は、ローダが
+  `*Messages*` に `[modules] 違反:` の行を出す（`modules--report-violations`）。
 - `ui-keys` 以外のモジュールが `ui-leader-*map` へ割り当てるときは、`boundp` で守り、
   `after-init-hook` の depth を 1 以上にする（`ui-keys` が depth 0 で map を作る）。
 - autoload 専用のモジュール（`dev-lsp-eglot`、`dev-lsp-mode`、`ui-doom-modeline`、`ui-nano-modeline`、
   `ui-nano-modeline-items`、`ui-doom-nano-modeline`、`ui-nano-palette`）は、どちらのリストにも現れず、
   オンデマンドでロードされる。`orgx-roam-ui` は、起動時に Org を強制ロードしないよう、意図して外している。
-  `make check-modules` の `ON_DEMAND` が、この一覧の根拠。
+  一覧は `org/boot.org` の
+  `modules--on-demand`（`make check-modules` もここを読む）。
 - `user-lisp/` の下ごしらえ（autoload の収集とコンパイル）は、変更があった起動だけで行う
   （`early-init.el` の `user-lisp-auto-scrape`）。
 - LSP バックエンドは `core-switches` で選ぶ。コードはバックエンド非依存にする。
