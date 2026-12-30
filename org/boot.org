@@ -170,6 +170,15 @@ straight のパッケージが見つからず、ブートストラップをや�
 設定を =early-init.el= に置く必要があるのは、 =straight.el= が、自分のブートストラップより前に
 この変数を読むからです。
 
+*user-lisp の下ごしらえを、変更があるときだけにする*
+
+Emacs 31 は、既定では起動のたびに =user-lisp/= を調べ直します（autoload の収集、バイトコンパイル、
+非同期のネイティブコンパイルの予約）。中身が変わっていなければ要らない仕事なので、 =early-init.el= で
+=user-lisp-auto-scrape= を決めます。2026-12-30 に交互に 10 回ずつ測り、起動の中央値は
+0.565 秒から 0.523 秒になりました。 =make reload= は =user-lisp/= を消すので、次の起動で作り直されます。
+下の階層のフォルダに置いた =.el= と、削除した =.el= の変更は、この判定では分かりません。そのときは
+=C-u M-x prepare-user-lisp= を実行します。
+
 *GC チューニング戦略*
 
 起動のときに =file-name-handler-alist= を空にし、 =gc-cons-threshold= を引き上げるのは、地味ですが
@@ -468,6 +477,16 @@ gcmh が受け持ちます。
   ;; ブロックとは別に、自身の boundp で守る（eln-load-path が未束縛の環境でも適用するため）。
   (when (boundp 'native-comp-async-report-warnings-errors)
     (setopt native-comp-async-report-warnings-errors 'silent))
+
+  ;; user-lisp/（Emacs 31）の下ごしらえ（バイトコンパイルと autoload の収集）は、変更が
+  ;; あった起動だけで行う。autoload ファイルが無いか、.el より新しい .elc が無いときに行い、
+  ;; それ以外は、前に作った autoload ファイルを読むだけにする。
+  (when (boundp 'user-lisp-auto-scrape)
+    (setopt user-lisp-auto-scrape
+            (let ((dir (expand-file-name "user-lisp/" user-emacs-directory)))
+              (not (and (file-exists-p (expand-file-name ".user-lisp-autoloads.el" dir))
+                        (seq-every-p (lambda (el) (file-newer-than-file-p (concat el "c") el))
+                                     (directory-files dir t "\\`[^.].*\\.el\\'")))))))
 
   ;; ---------------------------------------------------------------------------
   ;; 8) no-littering との互換性
