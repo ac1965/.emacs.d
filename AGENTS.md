@@ -195,6 +195,7 @@ YYYY-MM-DD  氏名  <メールアドレス>
 | `make clean-straight-build` | `straight/build-*`（パッケージの `.elc` など）だけを消す。clone は残す。次の `make compile` が作り直す |
 | `make restart-daemon` | launchd のデーモンを再起動し、`emacsclient -e t` が `t` を返すまで待つ |
 | `make install-hooks` | pre-commit（ステージした内容を一時ディレクトリで tangle して `make lint`）を入れる。`SKIP_HOOKS=1 git commit` で飛ばせる |
+| `make copyright` | `org/*.org` の著作権表示の終わりの年を、`.el` ごとにコードを最後に直した年に合わせる。古いと `make lint`（`check-docs`）が失敗する |
 | `make cheatsheet` | キーバインド一覧の SVG を、実際のキーマップから書き直す |
 
 そのほか、`make bench-startup`、`make stats`、`make auto-refactor` などは README の `* Makefile` を見る。

@@ -3975,9 +3975,13 @@ Python にしたのは、 =check_emphasis.py= と同じ理由です。Emacs を�
 | 数 | README.org の tangle の図のファイル数、「全 N 枚」の図の枚数を、実際と比べる |
 | 名前 | README.org の散文に =\=...\== で書かれた関数・変数・モジュール名、パス、 =make= のターゲットが、実在するか |
 | 名前 | AGENTS.md の =make= のターゲットが、Makefile にあるか |
+| 年 | =org/*.org= の =Copyright (c)= の終わりの年が、その =.el= のコードを最後に直した年より前になっていないか |
 
-意味（説明が正しいか）までは確かめません。確かめられるのは、数と名前が実在することだけです。
-ワイルドカードや接頭辞だけの書き方（ =my/= や =personal-*.el= など）は、わざとそう書いているものとして、許してあります。
+著作権表示の終わりの年は、 =.el= ごとに、そのコードを最後に直した年に合わせます。直していない =.el= の年は
+変わりません。年は =git blame= で調べます（コミット前の行は、今の年になります）。見る範囲は、著作権表示が
+ある節の全部のコードブロックです。1 つの節に著作権表示が複数あるときは、ブロックごとに見ます。
+著作権表示の行だけの変更と、説明の文章の変更は数えません。違っていたら、 =make copyright=
+（ =--fix-copyright= ）が書き換えます。git の無い場所では、確かめません。
 
 tangle したファイルを読むので、先に =make tangle= （または =make reload= ）を実行してください。
 
@@ -3992,12 +3996,18 @@ tangle したファイルを読むので、先に =make tangle= （または =ma
     tangle targets, scripts, diagrams) against the files on disk.
   * Names: every symbol, path and `make' target the README prose writes between
     `=...='  must exist in the tangled code, the file tree or the Makefile.
+  * Years: the end year of every `Copyright (c)' header in the Org sources
+    must be the year of the newest Changelog entry.  `--fix-copyright'
+    rewrites the headers instead of checking.
 
   Run after `make tangle' (it reads the generated files).  Standard library only.
   Exit status 1 when anything disagrees.
   """
+  import os
   import re
+  import subprocess
   import sys
+  import time
   from pathlib import Path
 
   LAYERS = ["core", "features"]
@@ -4079,6 +4089,78 @@ tangle したファイルを読むので、先に =make tangle= （または =ma
                             f"`make {m.group(1)}' は Makefile に無い")
 
 
+  COPYRIGHT_RE = re.compile(
+      r"^([ \t]*;; Copyright \(c\) )(\d{4})(?:-(\d{4}))?")
+
+
+  def copyright_units(lines: list):
+      """Yield (header line index, code line indexes) for each header.
+
+      The code is every source block of the level-1 section holding the header;
+      a section with several headers is judged block by block.
+      """
+      sections, block = [[]], None
+      for i, line in enumerate(lines):
+          if block is None:
+              if line.startswith("* "):
+                  sections.append([])
+              elif re.match(r"\s*#\+begin_src", line, re.I):
+                  block = []
+          elif re.match(r"\s*#\+end_src", line, re.I):
+              sections[-1].append(block)
+              block = None
+          else:
+              block.append(i)
+      for blocks in sections:
+          found = [(i, b) for b in blocks for i in b if COPYRIGHT_RE.match(lines[i])]
+          for i, own in found:
+              code = [j for b in blocks for j in b] if len(found) == 1 else own
+              yield i, [j for j in code if not COPYRIGHT_RE.match(lines[j])]
+
+
+  def line_years(repo: Path, path: Path, name: str) -> list:
+      """Return the year each line of PATH was last changed, from git blame."""
+      result = subprocess.run(
+          ["git", "-C", str(repo), "blame", "--line-porcelain",
+           "--contents", str(path), "--", name],
+          capture_output=True, text=True, encoding="utf-8")
+      if result.returncode != 0:          # untracked file: everything is new
+          return [time.localtime().tm_year] * len(
+              path.read_text(encoding="utf-8").split("\n"))
+      return [time.localtime(int(line.split()[1])).tm_year
+              for line in result.stdout.split("\n")
+              if line.startswith("author-time ")]
+
+
+  def check_copyright(root: Path, errors: list, fix=False):
+      # The pre-commit hook checks a copy without .git and names the repository.
+      repo = Path(os.environ.get("COPYRIGHT_GIT_ROOT") or root)
+      if not (repo / ".git").exists():
+          return
+      for path in sorted((root / "org").glob("*.org")):
+          lines = path.read_text(encoding="utf-8").split("\n")
+          units = list(copyright_units(lines))
+          if not units:
+              continue
+          name = str(path.relative_to(root))
+          years = line_years(repo, path, name)
+          stale = []
+          for i, code in units:
+              m = COPYRIGHT_RE.match(lines[i])
+              year = max((years[j] for j in code), default=0)
+              if year > int(m.group(3) or m.group(2)):
+                  stale.append((i, year))
+                  lines[i] = f"{m.group(1)}{m.group(2)}-{year}{lines[i][m.end():]}"
+          if not stale:
+              continue
+          if fix:
+              path.write_text("\n".join(lines), encoding="utf-8")
+              print(f"[copyright] {name}: {len(stale)} 箇所の年を直した")
+          else:
+              errors += [f"{name}:{i + 1}: コードを {year} 年に直したが、著作権表示の"
+                         "年が古い。`make copyright' で直す" for i, year in stale]
+
+
   def defined_symbols(root: Path):
       files = [*elfiles(root, "lisp", recursive=True), *elfiles(root, "personal"),
                *elfiles(root, "user-lisp"), *elfiles(root, "scripts")]
@@ -4144,7 +4226,15 @@ tangle したファイルを読むので、先に =make tangle= （または =ma
 
 
   def main(argv):
+      fix = "--fix-copyright" in argv
+      argv = [a for a in argv if a != "--fix-copyright"]
       root = Path(argv[0] if argv else ".").resolve()
+      if fix:
+          errors: list = []
+          check_copyright(root, errors, fix=True)
+          for e in errors:
+              print(f"[copyright] {e}")
+          return 1 if errors else 0
       if not (root / "lisp").is_dir():
           print("[check-docs] lisp/ が無い。先に make tangle を実行する", file=sys.stderr)
           return 2
@@ -4152,6 +4242,7 @@ tangle したファイルを読むので、先に =make tangle= （または =ma
       errors: list = []
       check_agents(root, c, errors)
       check_readme(root, c, errors)
+      check_copyright(root, errors)
       for e in errors:
           print(f"[check-docs] {e}")
       print(f"[check-docs] {'ok' if not errors else 'FAILED'} "
@@ -4370,6 +4461,8 @@ SKIP_HOOKS=1 git commit -m "..."   # 急ぐときだけ、フックを飛ばす
   # フックの中では GIT_DIR などが設定されている。一時ディレクトリの外を指さないように外す。
   unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_PREFIX
   cd "$tmp" || exit 1
+  # 著作権表示の年の照合（check_docs.py）は、git の履歴を元のリポジトリで調べる。
+  export COPYRIGHT_GIT_ROOT="$root"
 
   echo "[pre-commit] tangle && make lint ..."
   # Makefile も README.org から生成されるので、最初の tangle は make を使わない。
