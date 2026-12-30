@@ -1413,11 +1413,23 @@ git diff README.org   # 差分を確認してコミットする
   bench-startup:
 	@python3 scripts/bench_startup.py --root "$(ROOT)" --emacs "$(EMACS)" $(BENCH_ARGS)
 
+  # ---- straight のビルドキャッシュの退避と復元（compile / freeze / thaw が使う） ----------
+  # init を読み込むバッチ Emacs は straight/build-*-cache.el を書き換える。Emacs を呼ぶ前に
+  # STRAIGHT_CACHE_SAVE で .bak へ退避し、呼んだあとに STRAIGHT_CACHE_RESTORE で戻す。
+  # 両方を同じシェルで実行するので、recipe では間の行を行末の \ でつなぐ。
+  # STRAIGHT_CACHE_RESTORE は直前のコマンドの終了コードを覚え、キャッシュを戻したあと、
+  # そのコードで終わる。そのため、Emacs が失敗してもキャッシュは戻る。
+  define STRAIGHT_CACHE_SAVE
+  cache="$${XDG_CACHE_HOME:-$$HOME/.cache}/emacs/straight"; for f in "$$cache"/build-*-cache.el; do [ -f "$$f" ] && cp "$$f" "$$f.bak"; done;
+  endef
+  define STRAIGHT_CACHE_RESTORE
+  rc=$$?; for f in "$$cache"/build-*-cache.el.bak; do [ -f "$$f" ] && mv "$$f" "$${f%.bak}"; done; exit $$rc
+  endef
+
   # ---- compile : lisp/ personal/ user-lisp/ を byte-compile し、native-compile する ----------
   # .elc が無いと、自前のモジュールはソースを毎回解釈実行する。JIT は .elc だけを対象にするので、
   # .eln も作られない。起動を速くするため、先に両方を作る（約 0.1 秒速くなる）。
-  # 明示的な実行なので、電池駆動でも native-compile する。init を読み込むバッチ Emacs は
-  # straight のキャッシュを書き換えるため、実行前に .bak へ退避して、終わったら戻す。
+  # 明示的な実行なので、電池駆動でも native-compile する。straight のキャッシュは退避して戻す。
   # make reload は *.elc を消すので、reload のあとに、もう一度実行する。
   # native-compile の子プロセスは init を読まないので、leaf と defhydra のマクロを知らない。先に読ませないと、
   # それらを使うファイルの一部が、関数呼び出しのまま .eln になり、起動時に void-variable で失敗する。
@@ -1430,8 +1442,7 @@ git diff README.org   # 差分を確認してコミットする
   .PHONY: compile
   compile:
 	@echo "[compile] byte-compile + native-compile ($(LISPDIR) $(PERSONALDIR) $(USERLISPDIR))"
-	@cache="$${XDG_CACHE_HOME:-$$HOME/.cache}/emacs/straight"; \
-  	  for f in "$$cache"/build-*-cache.el; do [ -f "$$f" ] && cp "$$f" "$$f.bak"; done; \
+	@$(STRAIGHT_CACHE_SAVE) \
   	  $(EMACS_BATCH) -l "$(EARLY)" -l "$(INIT)" \
   	    --eval "(setq native-comp-async-on-battery-power t)" \
   	    --eval "(setq native-comp-async-report-warnings-errors 'silent warning-suppress-types (cons '(native-compiler) warning-suppress-types) warning-suppress-log-types (cons '(native-compiler) warning-suppress-log-types))" \
@@ -1439,13 +1450,13 @@ git diff README.org   # 差分を確認してコミットする
   	    --eval "(dolist (m '(dev-lsp-eglot ui-nano-modeline)) (require m nil t))" \
   	    --eval "(let ((dirs (seq-filter #'file-directory-p (list \"$(LISPDIR)\" \"$(PERSONALDIR)\" \"$(USERLISPDIR)\")))) (dolist (d dirs) (byte-recompile-directory d 0)) (when (and (fboundp 'native-comp-available-p) (native-comp-available-p)) (native-compile-async dirs 'recursively)))" \
   	    --eval "(when (fboundp 'comp--async-runnings) (while (or (bound-and-true-p comp-files-queue) (> (comp--async-runnings) 0)) (accept-process-output nil 0.5)))" \
-  	    --eval "(message \"[compile] done\")"; rc=$$?; \
-  	  for f in "$$cache"/build-*-cache.el.bak; do [ -f "$$f" ] && mv "$$f" "$${f%.bak}"; done; exit $$rc
+  	    --eval "(message \"[compile] done\")"; \
+  	  $(STRAIGHT_CACHE_RESTORE)
 
   # ---- freeze / thaw : パッケージのバージョンを固定する ------------------------------------------
   # straight.el の lockfile（versions/default.el、git で管理）に、全パッケージの commit を記録する。
   # freeze: 今の commit を書き出す。thaw: 記録した commit に戻す（clone の深さが full なので古い commit も取れる）。
-  # init を読み込むバッチ Emacs は straight のキャッシュを書き換えるため、compile と同じく .bak へ退避して戻す。
+  # straight のキャッシュは、compile と同じく退避して戻す。
   # freeze は force（t）で呼ぶ。引数なしだと、全 clone が push 済みかを確かめ、確かめられないとバッチでは
   # プロンプトを出せずに失敗する（この設定の clone は読み取り専用で、push しない）。
   # dev-lsp-eglot は core-switches が選んだときだけ読まれ、lsp-snippet は eglot のロード後に登録されるので、
@@ -1457,18 +1468,16 @@ git diff README.org   # 差分を確認してコミットする
   freeze:
 	@mkdir -p "$(ROOT)/versions"
 	@echo "[freeze] パッケージの commit を versions/default.el に書き出す"
-	@cache="$${XDG_CACHE_HOME:-$$HOME/.cache}/emacs/straight"; \
-  	  for f in "$$cache"/build-*-cache.el; do [ -f "$$f" ] && cp "$$f" "$$f.bak"; done; \
-  	  $(EMACS_BATCH) -l "$(EARLY)" -l "$(INIT)" --eval "(progn (require 'dev-lsp-eglot) (require 'eglot) (straight-freeze-versions t))"; rc=$$?; \
-  	  for f in "$$cache"/build-*-cache.el.bak; do [ -f "$$f" ] && mv "$$f" "$${f%.bak}"; done; exit $$rc
+	@$(STRAIGHT_CACHE_SAVE) \
+  	  $(EMACS_BATCH) -l "$(EARLY)" -l "$(INIT)" --eval "(progn (require 'dev-lsp-eglot) (require 'eglot) (straight-freeze-versions t))"; \
+  	  $(STRAIGHT_CACHE_RESTORE)
 
   thaw:
 	@test -f "$(ROOT)/versions/default.el" || { echo "[thaw] versions/default.el がありません。先に make freeze"; exit 1; }
 	@echo "[thaw] versions/default.el の commit にパッケージを戻す"
-	@cache="$${XDG_CACHE_HOME:-$$HOME/.cache}/emacs/straight"; \
-  	  for f in "$$cache"/build-*-cache.el; do [ -f "$$f" ] && cp "$$f" "$$f.bak"; done; \
-  	  $(EMACS_BATCH) -l "$(EARLY)" -l "$(INIT)" --eval "(progn (require 'dev-lsp-eglot) (require 'eglot) (straight-thaw-versions))"; rc=$$?; \
-  	  for f in "$$cache"/build-*-cache.el.bak; do [ -f "$$f" ] && mv "$$f" "$${f%.bak}"; done; exit $$rc
+	@$(STRAIGHT_CACHE_SAVE) \
+  	  $(EMACS_BATCH) -l "$(EARLY)" -l "$(INIT)" --eval "(progn (require 'dev-lsp-eglot) (require 'eglot) (straight-thaw-versions))"; \
+  	  $(STRAIGHT_CACHE_RESTORE)
 	@$(MAKE) --no-print-directory check-packages
 
   # check-packages: versions/default.el にあるパッケージが、全部 clone されているかを調べる。
@@ -2248,6 +2257,9 @@ make lint
 #+NAME: changelog
 #+begin_src text :tangle ChangeLog :comments no
 2026-12-30  YAMASHITA Takao  <tjy1965@gmail.com>
+
+	* README.org (Makefile: compile, freeze, thaw): straight のビルドキャッシュを退避して戻す処理を、
+	STRAIGHT_CACHE_SAVE と STRAIGHT_CACHE_RESTORE の 2 つの define にまとめた。
 
 	* org/ui.org (ui-font--activate-ligature), org/personal.org (ac1965--configure-mouse): 最初の
 	グラフィカルなフレームで一度だけ適用する処理を、core-runtime-run-on-first-graphic-frame に
