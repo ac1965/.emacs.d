@@ -83,9 +83,11 @@ Installation 節の `# build-info:begin` と `# build-info:end` の間は
   `ui-nano-modeline-items`、`ui-doom-nano-modeline`、`ui-nano-palette`）は、どちらのリストにも現れず、
   オンデマンドでロードされる。`orgx-roam-ui` は、起動時に Org を強制ロードしないよう、意図して外している。
   `make check-modules` の `ON_DEMAND` が、この一覧の根拠。
+- `user-lisp/` の下ごしらえ（autoload の収集とコンパイル）は、変更があった起動だけで行う
+  （`early-init.el` の `user-lisp-auto-scrape`）。
 - LSP バックエンドは `core-switches` で選ぶ。コードはバックエンド非依存にする。
 - `ui-keys` の公開 API（`ui-keymap-bind`、`ui-leader-key`、`ui-leader-map`、`ui-leader-*-map`）は、
-  他の層が参照するので名前を変えない。ファイル内の実行順と `after-init-hook` の登録順は暗黙の契約。
+  他の層が参照するので名前を変えない。ファイル内の実行順と `after-init-hook` の登録順は、暗黙の前提になっているので変えない。
 - LLM の API キーは personal 層（`personal/personal-credentials.el`）だけが扱う。下位層は関数を受け取る
   変数（`dev-ai-anthropic-key-function`）だけを持ち、`auth-source-search` を書かない。
 - AI は `agent-shell`（Claude Code。`M-SPC a c`）だけ。Claude API を直接呼ぶ経路は無い。
@@ -107,6 +109,8 @@ API・外部インターフェースの変更、テストや検証の削除、�
 - README のコードブロックは全行を 2 文字字下げする。tangle のとき、ブロックごとに最小の字下げが取り除かれる。
   桁 0 の行（docstring の継続行など）が 1 行でもあると、そのブロックでは何も取り除かれない。
   docstring の継続行は、そのブロックの共通の字下げの桁に置く。生成された `.el` の字下げを基準に README を編集しない。
+- `org/ui.org` の `ui-window.el` と `org/utils.org` の `utils-diagnostics.el` のブロックは `-i` を付けて
+  いる。書いた字下げが、そのまま `.el` に出る（1 行目の `;;;` は行頭に置く）。
 - `Makefile` のブロックだけは、タブを保つため `org-src-preserve-indentation` を `t` で tangle する。
 
 **Coding rules.**（`README.org` と各 Org 文書が番号で引用している。番号を振り直さない。）
