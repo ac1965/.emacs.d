@@ -1823,6 +1823,7 @@ nano の light / dark の切り替え、選んだ variant の保存、起動の�
   ;; 本ファイルの責務:
   ;; - 黄金比風の自動ウィンドウサイズ調整のため zoom を設定する
   ;; - `desktop-save-mode' でウィンドウレイアウトをセッション間で永続化する
+  ;;   （Org のディレクトリ `my:d:org' の配下は、desktop にもタブの保存にも含めない）
   ;; - ウィンドウ構成の undo/redo のため `winner-mode' を有効化する
   ;; - `my:saved-window-config' に保存する名前付きスナップショットのため
   ;;   `my/save-window-layout' と `my/restore-window-layout' を提供する
@@ -1861,6 +1862,10 @@ nano の light / dark の切り替え、選んだ variant の保存、起動の�
              (zoom-ignored-major-modes . '(dired-mode treemacs-mode))
              (zoom-ignored-buffer-names . '("*Messages*" "*Help*")))
     :hook (after-init-hook . zoom-mode))
+
+  (defvar my:d:org)
+  (defvar ui-window--desktop-excluded-regexp nil
+    "Regexp matching the files `desktop' and the saved tabs leave out, or nil.")
 
   (leaf desktop
     :straight nil
@@ -1905,6 +1910,21 @@ nano の light / dark の切り替え、選んだ variant の保存、起動の�
       (require 'desktop)
       (add-to-list 'desktop-minor-mode-table '(valign-mode nil))
       (add-to-list 'desktop-minor-mode-handlers '(valign-mode . ignore))
+      ;; Org のディレクトリ（`my:d:org'。personal 層が決める）配下は保存しない。agenda や refile が
+      ;; 数百のファイルを開くので、そのまま保存すると、次の起動でまとめて開き直される。
+      ;; Dired のバッファは `default-directory' が ~ で始まる形なので、その形も入れる。
+      (when (bound-and-true-p my:d:org)
+        (let ((org-dir (file-name-as-directory (expand-file-name my:d:org))))
+          (setq ui-window--desktop-excluded-regexp
+                (concat "\\`" (regexp-opt (delete-dups
+                                           (list org-dir
+                                                 (abbreviate-file-name org-dir)
+                                                 (file-truename org-dir))))))
+          (setopt desktop-files-not-to-save
+                  (if (stringp desktop-files-not-to-save)
+                      (concat desktop-files-not-to-save "\\|"
+                              ui-window--desktop-excluded-regexp)
+                    ui-window--desktop-excluded-regexp))))
       (desktop-save-mode 1)))
 
   (leaf winner :straight nil :global-minor-mode t)
@@ -2291,14 +2311,21 @@ tab-bar の基本の設定と、テーマに合わせたタブの見た目です
       (delete-dups names)))
 
   (defun ui-window--buffer-visit-path (name)
-    "バッファ NAME が訪れているファイルまたは Dired のディレクトリを返す。なければ nil。"
-    (let ((buffer (get-buffer name)))
-      (when buffer
-        (with-current-buffer buffer
-          (cond (buffer-file-name)
-                ((derived-mode-p 'dired-mode)
-                 (let ((dir (if (consp dired-directory) (car dired-directory) dired-directory)))
-                   (and (stringp dir) dir))))))))
+    "バッファ NAME が訪れているファイルまたは Dired のディレクトリを返す。なければ nil。
+  `ui-window--desktop-excluded-regexp' に合うパスは、保存しないので nil。"
+    (let* ((buffer (get-buffer name))
+           (path (when buffer
+                   (with-current-buffer buffer
+                     (cond (buffer-file-name)
+                           ((derived-mode-p 'dired-mode)
+                            (let ((dir (if (consp dired-directory)
+                                           (car dired-directory)
+                                         dired-directory)))
+                              (and (stringp dir) dir))))))))
+      (unless (and path ui-window--desktop-excluded-regexp
+                   (string-match-p ui-window--desktop-excluded-regexp
+                                   (file-name-as-directory path)))
+        path)))
 
   (defun ui-window--richest-frame ()
     "タブがいちばん多いフレームを返す。同数なら選択中のフレームを優先する。
