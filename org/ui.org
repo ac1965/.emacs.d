@@ -1802,6 +1802,8 @@ nano の light / dark の切り替え、選んだ variant の保存、起動の�
   タブを選んだときにも、同じ片づけをします（別のタブにいる間にバッファを消すと、戻ったときに代わりのバッファが出ます）。
   戻すときに、保存したバッファが消えていると、Emacs は代わりの =*Old buffer ...*= （名前の先頭に空白が付く隠しバッファ）を出します。このウィンドウは自動で閉じ、
   代わりのバッファも消します。タブの中がすべて代わりのバッファなら、そのタブは作りません（最後の 1 つなら =*scratch*= のホームにします）。
+- *保存する時点* — 起動中は 300 秒の無操作で自動保存し、終了時は =SIGTERM= （ =make restart-daemon= ）でも保存します。
+  保存ファイルは =.var/desktop/desktop= です。異常終了すると、最後の自動保存の状態に戻ります。
 - *履歴* — タブごとに、ウィンドウの並びの履歴を持ちます（ =tab-bar-history-mode= ）。 =w r= / =w R= は、タブバーが有効ならこの履歴で、
   無ければ =winner= で戻します。どちらも、 =zoom-mode= が積む、サイズだけが変わった履歴は飛ばします。
 - *見た目* — 色は、今のテーマから決めます。今のタブは、アクセント色を背景に 3 割混ぜて、ほかのタブと区別します。
@@ -1810,7 +1812,7 @@ nano の light / dark の切り替え、選んだ variant の保存、起動の�
 #+begin_src emacs-lisp -i
 ;;; ui-window.el --- ウィンドウ管理の補助 -*- lexical-binding: t; -*-
   ;;
-  ;; Copyright (c) 2021-2026
+  ;; Copyright (c) 2021-2027
   ;; Author: YAMASHITA, Takao
   ;; License: GNU GPL v3 or later
   ;;
@@ -2327,38 +2329,46 @@ tab-bar の基本の設定と、テーマに合わせたタブの見た目です
                                    (file-name-as-directory path)))
         path)))
 
+  (defun ui-window--user-frame-p (frame)
+    "FRAME が、タブを保存する対象のフレームなら non-nil。
+  子フレーム（posframe など）と、デーモンが起動時に作る端末の初期フレームは除く。"
+    (not (or (frame-parameter frame 'parent-frame)
+             (and (daemonp) (eq frame terminal-frame)))))
+
   (defun ui-window--richest-frame ()
     "タブがいちばん多いフレームを返す。同数なら選択中のフレームを優先する。
-  デーモンでは、後から作ったフレームがタブの少ない状態で選ばれていても、
-  復元したタブを失わないようにする。"
-    (let ((best (selected-frame)))
-      (dolist (frame (frame-list))
-        (when (and (not (eq frame terminal-frame))
-                   (> (length (frame-parameter frame 'tabs))
-                      (length (frame-parameter best 'tabs))))
+  対象のフレームが無ければ nil（`ui-window--user-frame-p'）。デーモンでは、後から作ったフレームが
+  タブの少ない状態で選ばれていても、復元したタブを失わないようにする。"
+    (let* ((frames (seq-filter #'ui-window--user-frame-p (frame-list)))
+           (best (if (memq (selected-frame) frames) (selected-frame) (car frames))))
+      (dolist (frame frames)
+        (when (> (length (frame-parameter frame 'tabs))
+                 (length (frame-parameter best 'tabs)))
           (setq best frame)))
       best))
 
   (defun ui-window--collect-tabs (&rest _)
     "タブの一覧を `ui-window-saved-tabs' に集める。`desktop-save' の前に呼ぶ。
-  タブがいちばん多いフレームのタブを保存する（`ui-window--richest-frame'）。"
-    (setq ui-window-saved-tabs
-          (with-selected-frame (ui-window--richest-frame)
-            (when (bound-and-true-p tab-bar-mode)
-              (mapcar
-               (lambda (tab)
-                 (let* ((current (eq (car tab) 'current-tab))
-                        (tab (if current (tab-bar--tab) tab))
-                        (ws (alist-get 'ws tab)))
-                   (list (alist-get 'name tab)
-                         current
-                         ws
-                         (delq nil
-                               (mapcar (lambda (name)
-                                         (let ((path (ui-window--buffer-visit-path name)))
-                                           (and path (cons name path))))
-                                       (ui-window--state-buffer-names ws))))))
-               (tab-bar-tabs))))))
+  タブがいちばん多いフレームのタブを保存する（`ui-window--richest-frame'）。
+  対象のフレームが無いとき（デーモンにクライアントがいないとき）は、前の一覧を残す。"
+    (when-let* ((frame (ui-window--richest-frame)))
+      (setq ui-window-saved-tabs
+            (with-selected-frame frame
+              (when (bound-and-true-p tab-bar-mode)
+                (mapcar
+                 (lambda (tab)
+                   (let* ((current (eq (car tab) 'current-tab))
+                          (tab (if current (tab-bar--tab) tab))
+                          (ws (alist-get 'ws tab)))
+                     (list (alist-get 'name tab)
+                           current
+                           ws
+                           (delq nil
+                                 (mapcar (lambda (name)
+                                           (let ((path (ui-window--buffer-visit-path name)))
+                                             (and path (cons name path))))
+                                         (ui-window--state-buffer-names ws))))))
+                 (tab-bar-tabs)))))))
 
   (defun ui-window--visit-saved (files)
     "FILES（バッファ名とパスの対応表）のうち、実在するものをバッファに開く。"
@@ -2472,6 +2482,52 @@ tab-bar の基本の設定と、テーマに合わせたタブの見た目です
   バッファを戻すときの表示で、プロジェクトごとのタブが先にできてしまうと、保存したタブを戻せない。"
     (let ((ui-window--creating-tab t))
       (apply fn args)))
+
+  ;; `desktop' が終了時に保存するのは `kill-emacs-query-functions' からだけで、SIGTERM
+  ;; （`launchctl kickstart -k'）や `kill-emacs' では呼ばれない。自動保存も、desktop ファイルが
+  ;; できるまで動かない。そのため、`kill-emacs-hook' でも保存する。
+  (defvar ui-window--desktop-ready nil
+    "Non-nil once `desktop' has read the desktop file, or found none.")
+
+  (defun ui-window--mark-desktop-ready ()
+    "読み込みが済んだことを記録する。これより前に終了しても、保存しない。"
+    (setq ui-window--desktop-ready t))
+
+  (defun ui-window--claim-new-desktop ()
+    "`desktop-no-desktop-file-hook' 用。ロックを取り、最初の起動から自動保存を動かす。
+  自動保存はロックの持ち主だけが行う。取らないと、desktop ファイルができる前に異常終了したとき、
+  何も残らない。"
+    (condition-case err
+        (desktop-claim-lock)
+      (file-error (message "[ui-window] desktop のロックを取れませんでした: %S" err))))
+
+  (defun ui-window--save-desktop-on-kill ()
+    "`kill-emacs-hook' 用。desktop を保存して、ロックを手放す。
+  読み込みの前、別の Emacs がロックを持つとき、ファイルが読んだ後に書き換わったときは、
+  保存しない（終了の途中で確認を求めると、止まってしまう）。"
+    (when (and ui-window--desktop-ready
+               (bound-and-true-p desktop-save-mode)
+               desktop-dirname
+               (memq (desktop-owner) (list nil (emacs-pid))))
+      (let ((mtime (file-attribute-modification-time
+                    (file-attributes (desktop-full-file-name)))))
+        (when (or (not mtime) (time-equal-p desktop-file-modtime mtime))
+          (condition-case err
+              (desktop-save desktop-dirname t)
+            (error (message "[ui-window] desktop を保存できませんでした: %S" err)))))))
+
+  (defun ui-window--collect-tabs-before-delete (frame)
+    "`delete-frame-functions' 用。デーモンで FRAME を閉じる前に、タブを集める。
+  閉じたあとは、端末の初期フレームしか残らず、タブを集められないため。"
+    (when (and (daemonp) ui-window--desktop-ready (ui-window--user-frame-p frame))
+      (ui-window--collect-tabs)))
+
+  (unless noninteractive
+    (add-hook 'desktop-after-read-hook #'ui-window--mark-desktop-ready)
+    (add-hook 'desktop-no-desktop-file-hook #'ui-window--mark-desktop-ready)
+    (add-hook 'desktop-no-desktop-file-hook #'ui-window--claim-new-desktop)
+    (add-hook 'kill-emacs-hook #'ui-window--save-desktop-on-kill)
+    (add-hook 'delete-frame-functions #'ui-window--collect-tabs-before-delete))
 
   (advice-add 'desktop-read :around #'ui-window--no-route-while-reading)
   (advice-add 'desktop-save :before #'ui-window--collect-tabs)
